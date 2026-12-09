@@ -1,34 +1,78 @@
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import '../models/order.dart';
 import '../models/store_profile.dart';
 import 'storage_service.dart';
 
 class ThermalPrinterService {
+  /// Alasan terakhir saat operasi Bluetooth gagal, supaya layar bisa
+  /// menampilkan penyebabnya alih-alih "gagal" tanpa keterangan.
+  static String? _lastError;
+  static String? get lastError => _lastError;
+
+  /// Meminta izin Bluetooth. Di Android 12+ ini yang memunculkan dialog izin;
+  /// kalau izinnya sudah ada, plugin langsung menjawab true tanpa dialog.
+  static Future<bool> ensurePermission() async {
+    try {
+      final granted = await PrintBluetoothThermal.isPermissionBluetoothGranted;
+      _lastError = granted
+          ? null
+          : 'Izin Bluetooth belum diberikan. Aktifkan izin "Perangkat di sekitar" untuk aplikasi ini.';
+      return granted;
+    } on PlatformException catch (e) {
+      _lastError = e.message ?? 'Gagal meminta izin Bluetooth.';
+      return false;
+    } catch (e) {
+      _lastError = 'Gagal meminta izin Bluetooth: $e';
+      return false;
+    }
+  }
+
   // Check Bluetooth state
   static Future<bool> isBluetoothEnabled() async {
+    if (!await ensurePermission()) return false;
     try {
-      return await PrintBluetoothThermal.bluetoothEnabled;
+      final enabled = await PrintBluetoothThermal.bluetoothEnabled;
+      if (!enabled) {
+        _lastError = 'Bluetooth mati. Nyalakan Bluetooth terlebih dahulu.';
+      }
+      return enabled;
+    } on PlatformException catch (e) {
+      _lastError = e.message ?? 'Bluetooth tidak dapat diakses.';
+      return false;
     } catch (e) {
+      _lastError = 'Bluetooth tidak dapat diakses: $e';
       return false;
     }
   }
 
   // Get paired Bluetooth devices
   static Future<List<BluetoothInfo>> getPairedDevices() async {
+    if (!await ensurePermission()) return [];
     try {
       return await PrintBluetoothThermal.pairedBluetooths;
+    } on PlatformException catch (e) {
+      _lastError = e.message ?? 'Gagal membaca daftar perangkat Bluetooth.';
+      return [];
     } catch (e) {
+      _lastError = 'Gagal membaca daftar perangkat Bluetooth: $e';
       return [];
     }
   }
 
   // Connect to specific Bluetooth MAC address
   static Future<bool> connect(String macAddress) async {
+    if (!await ensurePermission()) return false;
     try {
       final connected = await PrintBluetoothThermal.connect(macPrinterAddress: macAddress);
+      _lastError = connected ? null : 'Printer menolak koneksi. Pastikan printer menyala dan sudah di-pairing.';
       return connected;
+    } on PlatformException catch (e) {
+      _lastError = e.message ?? 'Gagal menyambung ke printer.';
+      return false;
     } catch (e) {
+      _lastError = 'Gagal menyambung ke printer: $e';
       return false;
     }
   }
@@ -45,6 +89,7 @@ class ThermalPrinterService {
     try {
       return await PrintBluetoothThermal.disconnect;
     } catch (e) {
+      _lastError = 'Gagal memutus sambungan printer: $e';
       return false;
     }
   }
@@ -214,20 +259,24 @@ class ThermalPrinterService {
     bytes += generator.hr(ch: '=');
 
     // 7. Custom Footer Notes (WiFi, Social media, etc.)
-    if (storeProfile.receiptCustomText.isNotEmpty) {
+    // Penutup struk hanya memakai teks dari profil kedai. Aplikasi tidak lagi
+    // menambahkan kalimat apa pun, termasuk baris terima kasih bawaan.
+    final customText = storeProfile.receiptCustomText.trim();
+    if (customText.isNotEmpty) {
       bytes += generator.text(
-        storeProfile.receiptCustomText,
+        customText,
         styles: const PosStyles(align: PosAlign.center, bold: true),
       );
     }
-    bytes += generator.text(
-      'Terima Kasih Atas Kunjungan Anda!',
-      styles: const PosStyles(align: PosAlign.center),
-    );
 
     // Feed paper & Cut
-    bytes += generator.feed(3);
-    bytes += generator.cut();
+    // Printer tanpa pemotong otomatis kerap menarik kertas panjang begitu
+    // menerima perintah cut, jadi perintah itu hanya dikirim kalau memang ada.
+    final hasCutter = StorageService.getPrinterHasCutter();
+    bytes += generator.feed(hasCutter ? 3 : 2);
+    if (hasCutter) {
+      bytes += generator.cut();
+    }
 
     return bytes;
   }
@@ -237,6 +286,10 @@ class ThermalPrinterService {
     required OrderModel order,
     required StoreProfile storeProfile,
   }) async {
+    // Izin diminta di sini juga, supaya cetak dari layar kasir tidak gagal
+    // diam-diam kalau pengguna belum pernah membuka Pengaturan Printer.
+    if (!await ensurePermission()) return false;
+
     final isConn = await isConnected();
     if (!isConn) {
       final savedMac = StorageService.getPrinterAddress();
@@ -244,6 +297,7 @@ class ThermalPrinterService {
         final reconnected = await connect(savedMac);
         if (!reconnected) return false;
       } else {
+        _lastError = 'Belum ada printer tersimpan. Buka Pengaturan Printer untuk memilih printer.';
         return false;
       }
     }

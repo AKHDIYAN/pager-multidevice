@@ -212,11 +212,13 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
     try {
       setState(() => _isLoadingImage = true);
       final picker = ImagePicker();
+      // Foto disimpan sebagai base64 di penyimpanan lokal, jadi ukurannya
+      // dijaga kecil: 600 px dan kualitas 70 sudah cukup untuk kartu menu.
       final XFile? file = await picker.pickImage(
         source: source,
-        maxWidth: 800,
-        maxHeight: 800,
-        imageQuality: 82,
+        maxWidth: 600,
+        maxHeight: 600,
+        imageQuality: 70,
       );
 
       if (file != null) {
@@ -621,12 +623,14 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                 ),
               );
             } else {
+              final hasImage = _imageUrl != null && _imageUrl!.trim().isNotEmpty;
               provider.editProduct(
                 widget.product!.copyWith(
                   categoryId: categoryId,
                   name: name,
                   price: price,
-                  imageUrl: _imageUrl,
+                  imageUrl: hasImage ? _imageUrl!.trim() : null,
+                  clearImageUrl: !hasImage,
                   addOns: _addons,
                 ),
               );

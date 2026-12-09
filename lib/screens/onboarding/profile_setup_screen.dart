@@ -231,7 +231,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                           outletName: _nameController.text.trim().isNotEmpty ? _nameController.text.trim() : 'Kedai Kopi Aksiva',
                           address: _addressController.text.trim().isNotEmpty ? _addressController.text.trim() : 'Jl. Rinjani No. 12, Semarang',
                           phoneNumber: _phoneController.text.trim().isNotEmpty ? _phoneController.text.trim() : '08562872671',
-                          receiptCustomText: _notesController.text.trim().isNotEmpty ? _notesController.text.trim() : 'Terima kasih atas kunjungan Anda!',
+                          receiptCustomText: _notesController.text.trim(),
                         );
                         await context.read<StoreProvider>().updateProfile(defaultProfile);
                         if (mounted) {

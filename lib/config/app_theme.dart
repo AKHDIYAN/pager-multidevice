@@ -9,6 +9,7 @@ class AppConstants {
   static const String keyPrinterAddress = 'saved_printer_mac_address';
   static const String keyPrinterName = 'saved_printer_name';
   static const String keyPaperSize = 'saved_paper_size_mm'; // 58 or 80
+  static const String keyPrinterCutter = 'saved_printer_has_cutter';
   static const String keyBaseUrl = 'saved_api_base_url';
   static const String keyProducts = 'saved_local_products';
   static const String keyCategories = 'saved_local_categories';

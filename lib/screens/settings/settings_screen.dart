@@ -99,37 +99,87 @@ class SettingsScreen extends StatelessWidget {
   }
 
   void _editBackendUrlDialog(BuildContext context) {
-    final ctrl = TextEditingController(text: StorageService.getBaseUrl());
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('URL Backend API (Railway / Local)'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            hintText: 'https://pager-production.up.railway.app',
-            border: OutlineInputBorder(),
-          ),
+      builder: (_) => const _BackendUrlDialog(),
+    );
+  }
+}
+
+class _BackendUrlDialog extends StatefulWidget {
+  const _BackendUrlDialog();
+
+  @override
+  State<_BackendUrlDialog> createState() => _BackendUrlDialogState();
+}
+
+class _BackendUrlDialogState extends State<_BackendUrlDialog> {
+  late final TextEditingController _ctrl;
+  String? _errorText;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: StorageService.getBaseUrl());
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final normalized = StorageService.normalizeBaseUrl(_ctrl.text);
+    final uri = Uri.tryParse(normalized);
+    if (normalized.isEmpty ||
+        uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      setState(() => _errorText = 'Masukkan URL valid (contoh: https://pager.aksivastudio.id)');
+      return;
+    }
+
+    setState(() {
+      _errorText = null;
+      _isSaving = true;
+    });
+
+    final store = context.read<StoreProvider>();
+    await store.updateServerUrl(normalized);
+    if (!mounted) return;
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('URL Backend berhasil diperbarui & data dimuat ulang!')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('URL Backend API (Railway / Local)'),
+      content: TextField(
+        controller: _ctrl,
+        enabled: !_isSaving,
+        decoration: InputDecoration(
+          hintText: 'https://pager.aksivastudio.id',
+          helperText: 'Isi domain root backend (tanpa /pos atau / di akhir)',
+          errorText: _errorText,
+          border: const OutlineInputBorder(),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
-          ElevatedButton(
-            onPressed: () async {
-              final newUrl = ctrl.text.trim();
-              if (newUrl.isNotEmpty) {
-                await StorageService.saveBaseUrl(newUrl);
-                if (ctx.mounted) {
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('URL Backend berhasil diperbarui!')),
-                  );
-                }
-              }
-            },
-            child: const Text('Simpan'),
-          ),
-        ],
+        onSubmitted: (_) => _isSaving ? null : _save(),
       ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: _isSaving ? null : _save,
+          child: Text(_isSaving ? 'Menyimpan...' : 'Simpan'),
+        ),
+      ],
     );
   }
 }

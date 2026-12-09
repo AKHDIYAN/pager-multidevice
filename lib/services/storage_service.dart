@@ -40,13 +40,21 @@ class StorageService {
   static bool isOnboarded() => hasCompletedOnboarding();
 
   // Base URL
+  static String normalizeBaseUrl(String url) {
+    return url.trim().replaceAll(RegExp(r'/+$'), '');
+  }
+
   static Future<bool> saveBaseUrl(String url) async {
     final prefs = _prefs ?? await SharedPreferences.getInstance();
-    return await prefs.setString(AppConstants.keyBaseUrl, url);
+    return await prefs.setString(AppConstants.keyBaseUrl, normalizeBaseUrl(url));
   }
 
   static String getBaseUrl() {
-    return _prefs?.getString(AppConstants.keyBaseUrl) ?? AppConstants.defaultBaseUrl;
+    final saved = _prefs?.getString(AppConstants.keyBaseUrl);
+    if (saved == null || saved.trim().isEmpty) {
+      return AppConstants.defaultBaseUrl;
+    }
+    return normalizeBaseUrl(saved);
   }
 
   // Bluetooth Printer Settings
@@ -64,6 +72,14 @@ class StorageService {
   static String? getPrinterAddress() => _prefs?.getString(AppConstants.keyPrinterAddress);
   static String? getPrinterName() => _prefs?.getString(AppConstants.keyPrinterName);
   static int getPaperSize() => _prefs?.getInt(AppConstants.keyPaperSize) ?? 58;
+
+  /// Printer 58 mm portabel umumnya tidak punya pemotong otomatis.
+  static bool getPrinterHasCutter() => _prefs?.getBool(AppConstants.keyPrinterCutter) ?? false;
+
+  static Future<bool> savePrinterHasCutter(bool value) async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    return await prefs.setBool(AppConstants.keyPrinterCutter, value);
+  }
 
   // Products
   static Future<bool> saveProducts(List<Product> products) async {

@@ -17,13 +17,16 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   List<BluetoothInfo> _devices = [];
   bool _isScanning = false;
   String? _connectedMac;
+  bool _isLiveConnected = false;
   int _paperSize = 58;
+  bool _hasCutter = false;
 
   @override
   void initState() {
     super.initState();
     _connectedMac = StorageService.getPrinterAddress();
     _paperSize = StorageService.getPaperSize();
+    _hasCutter = StorageService.getPrinterHasCutter();
     _scanDevices();
   }
 
@@ -32,19 +35,31 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     final isEnabled = await ThermalPrinterService.isBluetoothEnabled();
     if (!isEnabled) {
       if (mounted) {
+        setState(() {
+          _isLiveConnected = false;
+          _isScanning = false;
+        });
+        context.read<StoreProvider>().checkPrinterStatus();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Bluetooth mati. Silakan nyalakan Bluetooth terlebih dahulu.')),
+          SnackBar(
+            content: Text(ThermalPrinterService.lastError ?? 'Bluetooth tidak dapat dipakai.'),
+            backgroundColor: AppTheme.dangerRed,
+            duration: const Duration(seconds: 6),
+          ),
         );
       }
-      setState(() => _isScanning = false);
       return;
     }
 
     final list = await ThermalPrinterService.getPairedDevices();
+    final liveConnected = await ThermalPrinterService.isConnected();
+    if (!mounted) return;
     setState(() {
       _devices = list;
+      _isLiveConnected = liveConnected;
       _isScanning = false;
     });
+    context.read<StoreProvider>().checkPrinterStatus();
   }
 
   Future<void> _connectDevice(BluetoothInfo info) async {
@@ -59,34 +74,60 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         name: info.name,
         paperSizeMm: _paperSize,
       );
-      setState(() => _connectedMac = info.macAdress);
-      if (mounted) {
-        context.read<StoreProvider>().checkPrinterStatus();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Terhubung ke ${info.name}')),
-        );
-      }
+      if (!mounted) return;
+      setState(() {
+        _connectedMac = info.macAdress;
+        _isLiveConnected = true;
+      });
+      context.read<StoreProvider>().checkPrinterStatus();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Terhubung ke ${info.name}')),
+      );
     } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal terhubung ke ${info.name}')),
-        );
-      }
+      final liveConnected = await ThermalPrinterService.isConnected();
+      if (!mounted) return;
+      setState(() => _isLiveConnected = liveConnected);
+      context.read<StoreProvider>().checkPrinterStatus();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ThermalPrinterService.lastError ?? 'Gagal terhubung ke ${info.name}'),
+          backgroundColor: AppTheme.dangerRed,
+          duration: const Duration(seconds: 6),
+        ),
+      );
     }
+  }
+
+  Future<void> _disconnectDevice(BluetoothInfo info) async {
+    await ThermalPrinterService.disconnect();
+    final liveConnected = await ThermalPrinterService.isConnected();
+    if (!mounted) return;
+    setState(() => _isLiveConnected = liveConnected);
+    context.read<StoreProvider>().checkPrinterStatus();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Sambungan ke ${info.name} diputuskan.')),
+    );
   }
 
   Future<void> _testPrint() async {
     final isConn = await ThermalPrinterService.isConnected();
+    if (!mounted) return;
     if (!isConn) {
+      setState(() => _isLiveConnected = false);
+      context.read<StoreProvider>().checkPrinterStatus();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Printer belum terhubung. Hubungkan printer terlebih dahulu.')),
+        SnackBar(
+          content: Text(ThermalPrinterService.lastError ?? 'Printer belum terhubung. Hubungkan printer terlebih dahulu.'),
+          backgroundColor: AppTheme.dangerRed,
+        ),
       );
       return;
     }
 
     // Send simple test text
-    final text = 'TEST PRINT KASIR AKSIVA\nPrinter OK!\n\n\n';
+    const text = 'TEST PRINT KASIR AKSIVA\nPrinter OK!\n\n\n';
     await PrintBluetoothThermal.writeString(printText: PrintTextSize(size: 2, text: text));
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Perintah tes cetak berhasil dikirim!')),
     );
@@ -142,7 +183,24 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                       }
                     },
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _hasCutter,
+                    title: const Text(
+                      'Printer punya pemotong otomatis',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Matikan untuk printer 58 mm tanpa auto-cutter, supaya kertas tidak tertarik panjang.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onChanged: (val) async {
+                      setState(() => _hasCutter = val);
+                      await StorageService.savePrinterHasCutter(val);
+                    },
+                  ),
+                  const SizedBox(height: 8),
                   ElevatedButton.icon(
                     onPressed: _testPrint,
                     icon: const Icon(Icons.print),
@@ -175,23 +233,30 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppTheme.borderBlack, width: 1.5),
                 ),
-                child: const Center(
+                child: Center(
                   child: Text(
-                    'Tidak ditemukan printer Bluetooth yang ter-pairing.\nNyalakan Bluetooth printer dan pairing terlebih dahulu di HP/Tablet.',
+                    ThermalPrinterService.lastError ??
+                        'Tidak ditemukan printer Bluetooth yang ter-pairing.\nNyalakan Bluetooth printer dan pairing terlebih dahulu di HP/Tablet.',
                     textAlign: TextAlign.center,
                   ),
                 ),
               )
             else
               ..._devices.map((d) {
-                final isConnected = _connectedMac == d.macAdress;
+                final isSaved = _connectedMac == d.macAdress;
+                final isConnected = isSaved && _isLiveConnected;
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: isConnected ? AppTheme.successGreen : AppTheme.borderBlack, width: 2),
+                    border: Border.all(
+                      color: isConnected
+                          ? AppTheme.successGreen
+                          : (isSaved ? AppTheme.accentOrange : AppTheme.borderBlack),
+                      width: 2,
+                    ),
                   ),
                   child: Row(
                     children: [
@@ -202,13 +267,32 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(d.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                            Text(d.macAdress, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                            Text(
+                              isSaved && !isConnected ? '${d.macAdress} • Tersimpan (Terputus)' : d.macAdress,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isSaved && !isConnected ? AppTheme.accentOrange : AppTheme.textMuted,
+                                fontWeight: isSaved && !isConnected ? FontWeight.w600 : FontWeight.normal,
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                      if (isConnected)
-                        const Chip(label: Text('Terhubung', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)))
-                      else
+                      if (isConnected) ...[
+                        const Chip(
+                          label: Text('Terhubung', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton(
+                          onPressed: () => _disconnectDevice(d),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.dangerRed,
+                            side: const BorderSide(color: AppTheme.dangerRed),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          child: const Text('Putus', style: TextStyle(fontSize: 12)),
+                        ),
+                      ] else
                         ElevatedButton(
                           onPressed: () => _connectDevice(d),
                           child: const Text('Hubungkan'),

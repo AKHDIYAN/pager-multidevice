@@ -15,7 +15,7 @@ class StoreProvider with ChangeNotifier {
     outletName: 'Kedai Kopi Aksiva',
     address: 'Jl. Rinjani No. 12, Semarang',
     phoneNumber: '08562872671',
-    receiptCustomText: 'Terima kasih atas kunjungan Anda!',
+    receiptCustomText: '',
   );
   bool _hasOnboarded = false;
   bool _isInitialized = false;
@@ -48,6 +48,9 @@ class StoreProvider with ChangeNotifier {
   bool _isPrinterConnected = false;
   String? _connectedPrinterName;
 
+  // Status sinkronisasi terakhir ke server (null = tidak ada masalah)
+  String? _syncIssue;
+
   // Getters
   StoreProfile get profile => _profile;
   bool get hasOnboarded => _hasOnboarded;
@@ -77,6 +80,7 @@ class StoreProvider with ChangeNotifier {
   bool get isLoadingReports => _isLoadingReports;
   bool get isPrinterConnected => _isPrinterConnected;
   String? get connectedPrinterName => _connectedPrinterName;
+  String? get syncIssue => _syncIssue;
 
   // Init
   Future<void> init() async {
@@ -109,7 +113,16 @@ class StoreProvider with ChangeNotifier {
     _profile = newProfile;
     _hasOnboarded = true;
     await StorageService.saveStoreProfile(newProfile);
-    await _api.saveStoreConfig(newProfile);
+    final ok = await _api.saveStoreConfig(newProfile);
+    _reportSync(ok, 'Simpan profil kedai');
+    notifyListeners();
+  }
+
+  Future<void> updateServerUrl(String url) async {
+    await StorageService.saveBaseUrl(url);
+    _syncIssue = null;
+    await loadCatalog();
+    await loadActiveQueue();
     notifyListeners();
   }
 
@@ -121,26 +134,45 @@ class StoreProvider with ChangeNotifier {
     final apiCategories = await _api.fetchCategories();
     final apiProducts = await _api.fetchProducts();
 
-    if (apiCategories.isNotEmpty) {
-      _categories = apiCategories;
-    } else {
-      _categories = StorageService.getCategories() ?? [];
-    }
+    final cachedCategories = StorageService.getCategories() ?? [];
+    final cachedProducts = StorageService.getProducts() ?? [];
 
-    if (apiProducts.isNotEmpty) {
-      _products = apiProducts;
-    } else {
-      _products = StorageService.getProducts() ?? [];
-    }
+    final baseCategories = apiCategories.isNotEmpty ? apiCategories : cachedCategories;
+    final baseProducts = apiProducts.isNotEmpty ? apiProducts : cachedProducts;
 
-    // Remove legacy emoji-only products
-    _products.removeWhere((p) => p.imageUrl == null || p.imageUrl!.trim().isEmpty);
+    // Semua produk tetap dipakai, termasuk yang belum punya foto.
+    // Menu/kategori yang belum sempat terkirim ke server (id lokal negatif)
+    // tetap dipertahankan supaya tidak hilang saat katalog server dimuat ulang.
+    _categories = _mergeCategories(
+      baseCategories,
+      cachedCategories.where((c) => c.isLocal),
+    );
+    _products = _mergeProducts(
+      baseProducts,
+      cachedProducts.where((p) => p.isLocal),
+    );
 
     await StorageService.saveCategories(_categories);
     await StorageService.saveProducts(_products);
 
     _isLoadingCatalog = false;
     notifyListeners();
+  }
+
+  List<Category> _mergeCategories(List<Category> base, Iterable<Category> pending) {
+    final existingNames = base.map((c) => c.name.toLowerCase()).toSet();
+    return [
+      ...base,
+      ...pending.where((c) => !existingNames.contains(c.name.toLowerCase())),
+    ];
+  }
+
+  List<Product> _mergeProducts(List<Product> base, Iterable<Product> pending) {
+    final existingNames = base.map((p) => p.name.toLowerCase()).toSet();
+    return [
+      ...base,
+      ...pending.where((p) => !existingNames.contains(p.name.toLowerCase())),
+    ];
   }
 
   void selectCategory(int? id) {
@@ -156,13 +188,15 @@ class StoreProvider with ChangeNotifier {
       name: trimmed,
       sortOrder: _categories.length + 1,
     ));
-    final newCat = created ?? Category(
-      id: DateTime.now().millisecondsSinceEpoch,
-      name: trimmed,
-      sortOrder: _categories.length + 1,
-    );
-    _categories.add(newCat);
+    final newCat = created ??
+        Category(
+          id: _localId(),
+          name: trimmed,
+          sortOrder: _categories.length + 1,
+        );
+    _categories = [..._categories, newCat];
     await StorageService.saveCategories(_categories);
+    _reportSync(created != null, 'Tambah kategori "$trimmed"');
     notifyListeners();
   }
 
@@ -170,83 +204,120 @@ class StoreProvider with ChangeNotifier {
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return;
     final idx = _categories.indexWhere((c) => c.id == id);
-    if (idx != -1) {
-      _categories[idx] = _categories[idx].copyWith(name: trimmed);
-      await StorageService.saveCategories(_categories);
-      notifyListeners();
-      await _api.updateCategory(_categories[idx]);
-    }
+    if (idx == -1) return;
+
+    final updated = _categories[idx].copyWith(name: trimmed);
+    final nextCategories = [..._categories];
+    nextCategories[idx] = updated;
+    _categories = nextCategories;
+    await StorageService.saveCategories(_categories);
+    notifyListeners();
+
+    if (id < 0) return; // belum ada di server
+    final ok = await _api.updateCategory(updated);
+    _reportSync(ok, 'Ubah kategori "$trimmed"');
+    notifyListeners();
   }
 
   Future<void> deleteCategory(int id, {bool deleteProductsUnderCategory = false}) async {
-    _categories.removeWhere((c) => c.id == id);
+    _categories = _categories.where((c) => c.id != id).toList();
     if (_selectedCategoryId == id) {
       _selectedCategoryId = null;
     }
 
+    var syncOk = true;
+
     if (deleteProductsUnderCategory) {
       final toDelete = _products.where((p) => p.categoryId == id).toList();
-      _products.removeWhere((p) => p.categoryId == id);
+      _products = _products.where((p) => p.categoryId != id).toList();
       for (final p in toDelete) {
-        _api.deleteProduct(p.id);
+        if (!p.isLocal) {
+          syncOk = await _api.deleteProduct(p.id) && syncOk;
+        }
       }
       await StorageService.saveProducts(_products);
     } else {
-      bool productsChanged = false;
-      for (int i = 0; i < _products.length; i++) {
-        if (_products[i].categoryId == id) {
-          _products[i] = _products[i].copyWith(clearCategoryId: true);
+      var productsChanged = false;
+      final nextProducts = <Product>[];
+      for (final p in _products) {
+        if (p.categoryId == id) {
+          final updatedProduct = p.copyWith(clearCategoryId: true);
+          nextProducts.add(updatedProduct);
           productsChanged = true;
-          _api.updateProduct(_products[i]);
+          if (!updatedProduct.isLocal) {
+            syncOk = await _api.updateProduct(updatedProduct) && syncOk;
+          }
+        } else {
+          nextProducts.add(p);
         }
       }
       if (productsChanged) {
+        _products = nextProducts;
         await StorageService.saveProducts(_products);
       }
     }
 
     await StorageService.saveCategories(_categories);
+    if (id > 0) {
+      syncOk = await _api.deleteCategory(id) && syncOk;
+    }
+    _reportSync(syncOk, 'Hapus kategori');
     notifyListeners();
-    await _api.deleteCategory(id);
   }
 
   Future<void> toggleProductAvailability(Product product) async {
-    final updated = product.copyWith(isAvailable: !product.isAvailable);
     final idx = _products.indexWhere((p) => p.id == product.id);
-    if (idx != -1) {
-      _products[idx] = updated;
-      await StorageService.saveProducts(_products);
-      notifyListeners();
-      await _api.updateProduct(updated);
-    }
+    if (idx == -1) return;
+
+    final updated = product.copyWith(isAvailable: !product.isAvailable);
+    final nextProducts = [..._products];
+    nextProducts[idx] = updated;
+    _products = nextProducts;
+    await StorageService.saveProducts(_products);
+    notifyListeners();
+
+    if (updated.isLocal) return; // belum ada di server
+    final ok = await _api.updateProduct(updated);
+    _reportSync(ok, 'Ubah status "${updated.name}"');
+    notifyListeners();
   }
 
   Future<void> addProduct(Product product) async {
     final created = await _api.addProduct(product);
-    if (created != null) {
-      _products.add(created);
-    } else {
-      _products.add(product.copyWith(id: DateTime.now().millisecondsSinceEpoch));
-    }
+    final saved = created ?? product.copyWith(id: _localId());
+    _products = [..._products, saved];
     await StorageService.saveProducts(_products);
+    _reportSync(created != null, 'Tambah menu "${product.name}"');
     notifyListeners();
   }
 
   Future<void> editProduct(Product product) async {
     final idx = _products.indexWhere((p) => p.id == product.id);
-    if (idx != -1) {
-      _products[idx] = product;
-      await StorageService.saveProducts(_products);
-      notifyListeners();
-      await _api.updateProduct(product);
-    }
+    if (idx == -1) return;
+
+    final nextProducts = [..._products];
+    nextProducts[idx] = product;
+    _products = nextProducts;
+    await StorageService.saveProducts(_products);
+    notifyListeners();
+
+    if (product.isLocal) return; // belum ada di server
+    final ok = await _api.updateProduct(product);
+    _reportSync(ok, 'Simpan menu "${product.name}"');
+    notifyListeners();
   }
 
   Future<void> deleteProduct(int productId) async {
-    _products.removeWhere((p) => p.id == productId);
+    final idx = _products.indexWhere((p) => p.id == productId);
+    final target = idx == -1 ? null : _products[idx];
+    _products = _products.where((p) => p.id != productId).toList();
     await StorageService.saveProducts(_products);
     notifyListeners();
-    await _api.deleteProduct(productId);
+
+    if (target != null && target.isLocal) return; // belum ada di server
+    final ok = await _api.deleteProduct(productId);
+    _reportSync(ok, 'Hapus menu "${target?.name ?? productId}"');
+    notifyListeners();
   }
 
   // 3. Cart Actions
@@ -258,14 +329,9 @@ class StoreProvider with ChangeNotifier {
   }) {
     if (!product.isAvailable) return;
 
-    final index = _cart.indexWhere((c) {
-      if (c.product.id != product.id) return false;
-      if (c.notes.trim() != notes.trim()) return false;
-      if (c.selectedAddOns.length != selectedAddOns.length) return false;
-      final existingIds = c.selectedAddOns.map((a) => a.id).toSet();
-      final newIds = selectedAddOns.map((a) => a.id).toSet();
-      return existingIds.containsAll(newIds);
-    });
+    final index = _cart.indexWhere(
+      (c) => _isSameCartSignature(c, product, notes, selectedAddOns),
+    );
 
     if (index != -1) {
       _cart[index].quantity += quantity;
@@ -273,9 +339,43 @@ class StoreProvider with ChangeNotifier {
       _cart.add(CartItem(
         product: product,
         quantity: quantity,
-        notes: notes,
+        notes: notes.trim(),
         selectedAddOns: List.from(selectedAddOns),
       ));
+    }
+    notifyListeners();
+  }
+
+  bool _isSameCartSignature(
+    CartItem c,
+    Product product,
+    String notes,
+    List<ProductAddon> selectedAddOns,
+  ) {
+    if (c.product.id != product.id) return false;
+    if (c.notes.trim() != notes.trim()) return false;
+    if (c.selectedAddOns.length != selectedAddOns.length) return false;
+    final existingIds = c.selectedAddOns.map((a) => a.id).toSet();
+    final newIds = selectedAddOns.map((a) => a.id).toSet();
+    return existingIds.containsAll(newIds);
+  }
+
+  void updateItemNotes(CartItem item, String notes) {
+    final idx = _cart.indexOf(item);
+    if (idx == -1) return;
+
+    final trimmed = notes.trim();
+    final duplicateIdx = _cart.indexWhere(
+      (c) =>
+          !identical(c, item) &&
+          _isSameCartSignature(c, item.product, trimmed, item.selectedAddOns),
+    );
+
+    if (duplicateIdx != -1) {
+      _cart[duplicateIdx].quantity += item.quantity;
+      _cart.removeAt(idx);
+    } else {
+      item.notes = trimmed;
     }
     notifyListeners();
   }
@@ -343,7 +443,7 @@ class StoreProvider with ChangeNotifier {
       }
       final newOrder = OrderModel.fromJson(orderData);
       clearCart();
-      _customerName = '';
+      _customerName = 'Pelanggan';
       _tableNo = null;
       loadActiveQueue();
       loadReports();
@@ -403,10 +503,27 @@ class StoreProvider with ChangeNotifier {
   }
 
   Future<bool> printOrderReceipt(OrderModel order) async {
-    return await ThermalPrinterService.printReceipt(
+    final ok = await ThermalPrinterService.printReceipt(
       order: order,
       storeProfile: _profile,
     );
+    await checkPrinterStatus();
+    return ok;
+  }
+
+  /// Id sementara untuk data yang dibuat saat server tidak terjangkau.
+  /// Selalu negatif supaya tidak pernah bentrok dengan id dari PostgreSQL.
+  int _localId() => -DateTime.now().microsecondsSinceEpoch;
+
+  /// Mencatat hasil sinkronisasi supaya kegagalan tidak lagi senyap.
+  void _reportSync(bool ok, String action) {
+    _syncIssue = ok ? null : '$action gagal terkirim ke server. Perubahan tersimpan di perangkat saja.';
+  }
+
+  void clearSyncIssue() {
+    if (_syncIssue == null) return;
+    _syncIssue = null;
+    notifyListeners();
   }
 
   // Seed default menu data without emojis

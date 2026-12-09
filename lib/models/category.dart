@@ -3,6 +3,9 @@ class MenuCategory {
   final String name;
   final int sortOrder;
 
+  /// Id negatif menandakan kategori ini dibuat di perangkat dan belum ada di server.
+  bool get isLocal => id < 0;
+
   MenuCategory({
     required this.id,
     required this.name,

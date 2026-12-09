@@ -44,6 +44,9 @@ class Product {
   final String? imageUrl;
   final List<ProductAddon> addOns;
 
+  /// Id negatif menandakan menu ini dibuat di perangkat dan belum ada di server.
+  bool get isLocal => id < 0;
+
   Product({
     required this.id,
     this.categoryId,
@@ -92,6 +95,7 @@ class Product {
     bool? isAvailable,
     String? emoji,
     String? imageUrl,
+    bool clearImageUrl = false,
     List<ProductAddon>? addOns,
   }) {
     return Product(
@@ -101,7 +105,7 @@ class Product {
       price: price ?? this.price,
       isAvailable: isAvailable ?? this.isAvailable,
       emoji: emoji ?? this.emoji,
-      imageUrl: imageUrl ?? this.imageUrl,
+      imageUrl: clearImageUrl ? null : (imageUrl ?? this.imageUrl),
       addOns: addOns ?? this.addOns,
     );
   }

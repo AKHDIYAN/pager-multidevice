@@ -7,6 +7,7 @@ import '../../models/order.dart';
 import '../../models/product.dart';
 import '../../providers/store_provider.dart';
 import '../../services/storage_service.dart';
+import '../../services/thermal_printer_service.dart';
 import '../../widgets/product_image_widget.dart';
 import '../products/product_list_screen.dart';
 import '../reports/reports_screen.dart';
@@ -21,29 +22,57 @@ class PosScreen extends StatefulWidget {
 }
 
 class _PosScreenState extends State<PosScreen> {
-  int _currentNavIndex = 0;
   final TextEditingController _cashPaidController = TextEditingController();
   final TextEditingController _tableNoController = TextEditingController();
   final TextEditingController _customerNameController = TextEditingController();
   String _paymentMethod = 'cash';
 
+  StoreProvider? _store;
+  String? _shownSyncIssue;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _store = context.read<StoreProvider>();
+      _store!.addListener(_handleStoreChange);
+    });
+  }
+
   @override
   void dispose() {
+    _store?.removeListener(_handleStoreChange);
     _cashPaidController.dispose();
     _tableNoController.dispose();
     _customerNameController.dispose();
     super.dispose();
   }
 
+  // Menampilkan kegagalan kirim ke server, dari layar mana pun.
+  void _handleStoreChange() {
+    final issue = _store?.syncIssue;
+    if (issue == null || issue == _shownSyncIssue || !mounted) return;
+    _shownSyncIssue = issue;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(issue),
+        backgroundColor: AppTheme.dangerRed,
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
+  // Sidebar hanya milik layar Kasir. Menu/Laporan/Setting dibuka sebagai
+  // halaman penuh, jadi sorotan tidak perlu berpindah ke sana.
   void _onNavSelected(int index) {
-    if (index == _currentNavIndex) return;
-    if (index == 1) {
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProductListScreen()));
-    } else if (index == 2) {
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReportsScreen()));
-    } else if (index == 3) {
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
-    }
+    if (index == 0) return;
+    final Widget page = index == 1
+        ? const ProductListScreen()
+        : index == 2
+            ? const ReportsScreen()
+            : const SettingsScreen();
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
   }
 
   @override
@@ -128,23 +157,35 @@ class _PosScreenState extends State<PosScreen> {
                 color: p.isPrinterConnected ? Colors.greenAccent : Colors.white70,
               ),
             ),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PrinterSettingsScreen()),
-            ),
+            onPressed: () async {
+              final store = context.read<StoreProvider>();
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const PrinterSettingsScreen()),
+              );
+              if (mounted) {
+                store.checkPrinterStatus();
+              }
+            },
           ),
           IconButton(
             tooltip: 'Pengaturan Usaha',
             icon: const Icon(Icons.settings),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const SettingsScreen()),
-            ),
+            onPressed: () async {
+              final store = context.read<StoreProvider>();
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+              );
+              if (mounted) {
+                store.checkPrinterStatus();
+              }
+            },
           ),
         ],
       ),
       bottomNavigationBar: isTablet
           ? null
           : BottomNavigationBar(
-              currentIndex: _currentNavIndex,
+              currentIndex: 0,
               selectedItemColor: AppTheme.primaryNavy,
               unselectedItemColor: AppTheme.textMuted,
               onTap: _onNavSelected,
@@ -161,7 +202,7 @@ class _PosScreenState extends State<PosScreen> {
           // Tablet Navigation Rail
           if (isTablet)
             NavigationRail(
-              selectedIndex: _currentNavIndex,
+              selectedIndex: 0,
               onDestinationSelected: _onNavSelected,
               backgroundColor: AppTheme.primaryNavy,
               selectedIconTheme: const IconThemeData(color: AppTheme.accentYellow),
@@ -344,10 +385,9 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   Widget _buildProductCard(Product product) {
-    final provider = context.read<StoreProvider>();
-
     return InkWell(
       onTap: product.isAvailable ? () => _handleProductTap(product) : null,
+      onLongPress: product.isAvailable ? () => _showProductCustomizationModal(product) : null,
       child: Container(
         decoration: BoxDecoration(
           color: product.isAvailable ? Colors.white : const Color(0xFFE5E7EB),
@@ -497,46 +537,49 @@ class _PosScreenState extends State<PosScreen> {
                       ),
                     ],
                   ),
-                  const Divider(height: 24),
-                  const Text(
-                    'PILIH ADD-ON / TOPPING / VARIAN',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 13,
-                      letterSpacing: 0.5,
-                      color: AppTheme.primaryNavy,
+                  if (product.addOns.isNotEmpty) ...[
+                    const Divider(height: 24),
+                    const Text(
+                      'PILIH ADD-ON / TOPPING / VARIAN',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                        letterSpacing: 0.5,
+                        color: AppTheme.primaryNavy,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...product.addOns.map((addon) {
-                    final isChecked = selectedAddons.any((a) => a.id == addon.id);
-                    return CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      activeColor: AppTheme.accentOrange,
-                      title: Text(
-                        addon.name,
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                      ),
-                      subtitle: Text(
-                        addon.price > 0 ? '+ ${_formatRupiah(addon.price)}' : 'Gratis',
-                        style: TextStyle(
-                          color: addon.price > 0 ? AppTheme.accentOrange : AppTheme.successGreen,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
+                    const SizedBox(height: 8),
+                    ...product.addOns.map((addon) {
+                      final isChecked = selectedAddons.any((a) => a.id == addon.id);
+                      return CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        activeColor: AppTheme.accentOrange,
+                        title: Text(
+                          addon.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                         ),
-                      ),
-                      value: isChecked,
-                      onChanged: (bool? val) {
-                        setModalState(() {
-                          if (val == true) {
-                            selectedAddons.add(addon);
-                          } else {
-                            selectedAddons.removeWhere((a) => a.id == addon.id);
-                          }
-                        });
-                      },
-                    );
-                  }),
+                        subtitle: Text(
+                          addon.price > 0 ? '+ ${_formatRupiah(addon.price)}' : 'Gratis',
+                          style: TextStyle(
+                            color: addon.price > 0 ? AppTheme.accentOrange : AppTheme.successGreen,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                        value: isChecked,
+                        onChanged: (bool? val) {
+                          setModalState(() {
+                            if (val == true) {
+                              selectedAddons.add(addon);
+                            } else {
+                              selectedAddons.removeWhere((a) => a.id == addon.id);
+                            }
+                          });
+                        },
+                      );
+                    }),
+                  ] else
+                    const Divider(height: 24),
                   const SizedBox(height: 12),
                   TextField(
                     controller: notesController,
@@ -607,7 +650,7 @@ class _PosScreenState extends State<PosScreen> {
           );
         },
       ),
-    );
+    ).whenComplete(notesController.dispose);
   }
 
   // Cart View
@@ -770,7 +813,34 @@ class _PosScreenState extends State<PosScreen> {
                       style: const TextStyle(fontSize: 11, color: AppTheme.textMuted, fontStyle: FontStyle.italic),
                     ),
                   ),
-                Text(_formatRupiah(item.unitPrice), style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                Row(
+                  children: [
+                    Text(_formatRupiah(item.unitPrice), style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: () => _showEditCartItemNotesDialog(item),
+                      borderRadius: BorderRadius.circular(4),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.edit_note, size: 14, color: AppTheme.primaryNavy),
+                            const SizedBox(width: 2),
+                            Text(
+                              item.notes.isEmpty ? '+ Catatan' : 'Edit catatan',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.primaryNavy,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -857,10 +927,27 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
+  void _showEditCartItemNotesDialog(CartItem item) {
+    showDialog<String>(
+      context: context,
+      builder: (_) => _CartItemNoteDialog(
+        productName: item.product.name,
+        initialNotes: item.notes,
+      ),
+    ).then((newNotes) {
+      if (newNotes != null && mounted) {
+        context.read<StoreProvider>().updateItemNotes(item, newNotes);
+      }
+    });
+  }
+
   // Checkout Dialog (Payment selection, Cash Calculation, & Submit)
   void _openCheckoutDialog(BuildContext context) {
     final provider = context.read<StoreProvider>();
     final total = provider.cartTotal;
+    if (_paymentMethod != 'cash' && _paymentMethod != 'qris') {
+      _paymentMethod = 'cash';
+    }
     _cashPaidController.text = total.toString();
 
     showDialog(
@@ -895,10 +982,10 @@ class _PosScreenState extends State<PosScreen> {
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
-                  children: ['cash', 'qris', 'transfer'].map((m) {
+                  children: ['cash', 'qris'].map((m) {
                     final isSel = _paymentMethod == m;
                     return ChoiceChip(
-                      label: Text(m.toUpperCase()),
+                      label: Text(m == 'cash' ? 'TUNAI' : 'QRIS'),
                       selected: isSel,
                       onSelected: (val) => setDialogState(() => _paymentMethod = m),
                     );
@@ -1048,10 +1135,17 @@ class _PosScreenState extends State<PosScreen> {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
                         onPressed: () async {
-                          await context.read<StoreProvider>().callQueue(order.id);
+                          final ok = await context.read<StoreProvider>().callQueue(order.id);
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(content: Text('Sinyal panggilan terkirim ke HP pelanggan!')),
+                              SnackBar(
+                                content: Text(
+                                  ok
+                                      ? 'Sinyal panggilan terkirim ke HP pelanggan!'
+                                      : 'Gagal mengirim panggilan antrean. Periksa koneksi backend.',
+                                ),
+                                backgroundColor: ok ? null : AppTheme.dangerRed,
+                              ),
                             );
                           }
                         },
@@ -1254,10 +1348,17 @@ class _PosScreenState extends State<PosScreen> {
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                                       ),
                                       onPressed: () async {
-                                        await provider.callQueue(item.id);
+                                        final ok = await provider.callQueue(item.id);
                                         if (ctx.mounted) {
                                           ScaffoldMessenger.of(ctx).showSnackBar(
-                                            SnackBar(content: Text('Memanggil antrean ${item.queueNumber}...')),
+                                            SnackBar(
+                                              content: Text(
+                                                ok
+                                                    ? 'Memanggil antrean ${item.queueNumber}...'
+                                                    : 'Gagal memanggil antrean ${item.queueNumber}. Periksa koneksi backend.',
+                                              ),
+                                              backgroundColor: ok ? null : AppTheme.dangerRed,
+                                            ),
                                           );
                                         }
                                       },
@@ -1276,10 +1377,17 @@ class _PosScreenState extends State<PosScreen> {
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                                       ),
                                       onPressed: () async {
-                                        await provider.completeQueue(item.id);
+                                        final ok = await provider.completeQueue(item.id);
                                         if (ctx.mounted) {
                                           ScaffoldMessenger.of(ctx).showSnackBar(
-                                            SnackBar(content: Text('Antrean ${item.queueNumber} selesai diambil!')),
+                                            SnackBar(
+                                              content: Text(
+                                                ok
+                                                    ? 'Antrean ${item.queueNumber} selesai diambil!'
+                                                    : 'Gagal menyelesaikan antrean ${item.queueNumber}. Periksa koneksi backend.',
+                                              ),
+                                              backgroundColor: ok ? null : AppTheme.dangerRed,
+                                            ),
                                           );
                                         }
                                       },
@@ -1602,7 +1710,10 @@ class _PosScreenState extends State<PosScreen> {
               if (ctx.mounted) {
                 ScaffoldMessenger.of(ctx).showSnackBar(
                   SnackBar(
-                    content: Text(ok ? 'Struk sedang dicetak...' : 'Perintah cetak dikirim ke printer thermal.'),
+                    content: Text(ok
+                        ? 'Struk berhasil dicetak.'
+                        : 'Gagal mencetak: ${ThermalPrinterService.lastError ?? 'periksa koneksi printer Bluetooth.'}'),
+                    backgroundColor: ok ? null : AppTheme.dangerRed,
                   ),
                 );
               }
@@ -1619,5 +1730,75 @@ class _PosScreenState extends State<PosScreen> {
 
   String _formatRupiah(int amount) {
     return 'Rp ${amount.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')}';
+  }
+}
+
+class _CartItemNoteDialog extends StatefulWidget {
+  final String productName;
+  final String initialNotes;
+
+  const _CartItemNoteDialog({
+    required this.productName,
+    required this.initialNotes,
+  });
+
+  @override
+  State<_CartItemNoteDialog> createState() => _CartItemNoteDialogState();
+}
+
+class _CartItemNoteDialogState extends State<_CartItemNoteDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialNotes);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: AppTheme.borderBlack, width: 2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      title: Text(
+        'Catatan: ${widget.productName}',
+        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 2,
+        decoration: const InputDecoration(
+          labelText: 'Catatan Khusus',
+          hintText: 'Contoh: Less sugar, tanpa es batu...',
+          border: OutlineInputBorder(),
+          prefixIcon: Icon(Icons.edit_note),
+        ),
+        onSubmitted: (val) => Navigator.of(context).pop(val),
+      ),
+      actions: [
+        if (widget.initialNotes.isNotEmpty)
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(''),
+            child: const Text('Hapus Catatan', style: TextStyle(color: AppTheme.dangerRed)),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Simpan'),
+        ),
+      ],
+    );
   }
 }

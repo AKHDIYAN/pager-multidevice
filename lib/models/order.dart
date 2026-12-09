@@ -38,7 +38,6 @@ class CartItem {
     'productName': product.name,
     'itemName': product.name,
     'name': product.name,
-    'imageUrl': product.imageUrl,
     'price': unitPrice,
     'unitPrice': unitPrice,
     'quantity': quantity,
