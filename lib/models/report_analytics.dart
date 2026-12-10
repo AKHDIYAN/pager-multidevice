@@ -39,7 +39,7 @@ class RevenueTrendPoint {
     date: json['date'] ?? '',
     label: (json['label'] ?? json['date'] ?? '').toString(),
     revenue: json['revenue'] ?? 0,
-    orders: json['orders'] ?? 0,
+    orders: json['orders'] ?? json['ordersCount'] ?? 0,
   );
 }
 

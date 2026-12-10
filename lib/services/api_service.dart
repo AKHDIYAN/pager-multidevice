@@ -27,6 +27,13 @@ final _http = _AuthCheckedClient();
 class ApiService {
   String get baseUrl => StorageService.getBaseUrl();
 
+  // true jika GET kategori/produk terakhir dibalas 200 (server benar-benar terjangkau).
+  // Dibutuhkan karena fetchCategories/fetchProducts juga mengembalikan [] saat gagal.
+  bool lastFetchOk = false;
+
+  // true jika addCategory terakhir ditolak 409 DUPLICATE_NAME (nama sudah ada di server).
+  bool lastCategoryDuplicate = false;
+
   // Pesan dari server saat panggil/selesai ditolak 409 (mis. "Pesanan A012 sudah selesai").
   // Dikosongkan di awal setiap callOrder/completeOrder.
   String? lastQueueError;
@@ -78,11 +85,14 @@ class ApiService {
 
   // 2. Categories & Products
   Future<List<Category>> fetchCategories() async {
+    lastFetchOk = false;
     try {
       final res = await _http.get(Uri.parse('$baseUrl/api/v1/categories'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
-        return list.map((c) => Category.fromJson(c)).toList();
+        final result = list.map((c) => Category.fromJson(c)).toList();
+        lastFetchOk = true;
+        return result;
       }
     } catch (e) {
       print('fetchCategories error: $e');
@@ -91,6 +101,7 @@ class ApiService {
   }
 
   Future<Category?> addCategory(Category category) async {
+    lastCategoryDuplicate = false;
     try {
       final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/categories'),
@@ -102,6 +113,10 @@ class ApiService {
       );
       if (res.statusCode == 201 || res.statusCode == 200) {
         return Category.fromJson(jsonDecode(res.body));
+      }
+      if (res.statusCode == 409) {
+        final data = jsonDecode(res.body);
+        lastCategoryDuplicate = data is Map && data['code'] == 'DUPLICATE_NAME';
       }
     } catch (e) {
       print('addCategory error: $e');
@@ -140,11 +155,14 @@ class ApiService {
   }
 
   Future<List<Product>> fetchProducts() async {
+    lastFetchOk = false;
     try {
       final res = await _http.get(Uri.parse('$baseUrl/api/v1/products'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
-        return list.map((p) => Product.fromJson(p)).toList();
+        final result = list.map((p) => Product.fromJson(p)).toList();
+        lastFetchOk = true;
+        return result;
       }
     } catch (e) {
       print('fetchProducts error: $e');
@@ -284,20 +302,75 @@ class ApiService {
     return null;
   }
 
+  // Backend hanya punya tren harian (/reports/trends?days=N, maks 366).
+  // Mingguan & bulanan dijumlahkan di sini dari data harian.
   Future<List<RevenueTrendPoint>> fetchRevenueTrend({String type = 'daily', int? count, int? days}) async {
     try {
-      final queryParam = type != 'daily'
-          ? 'type=$type${count != null ? '&count=$count' : ''}'
-          : 'type=daily&count=${count ?? days ?? 7}';
-      final res = await _http.get(Uri.parse('$baseUrl/api/v1/reports/trend?$queryParam'), headers: _headers);
+      final now = DateTime.now();
+      final int n;
+      if (type == 'weekly') {
+        n = 7 * (count ?? 4);
+      } else if (type == 'monthly') {
+        final months = count ?? 6;
+        final start = DateTime.utc(now.year, now.month - (months - 1), 1);
+        n = DateTime.utc(now.year, now.month, now.day).difference(start).inDays + 1;
+      } else {
+        n = count ?? days ?? 7;
+      }
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/reports/trends?days=$n'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
-        return list.map((i) => RevenueTrendPoint.fromJson(i)).toList();
+        final daily = list.map((i) => RevenueTrendPoint.fromJson(i)).toList();
+        return _groupTrend(daily, type);
       }
     } catch (e) {
       print('fetchRevenueTrend error: $e');
     }
     return [];
+  }
+
+  static const List<String> _bulan = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+  ];
+
+  // 'YYYY-MM-DD' -> 'dd/MM'
+  static String _ddMM(String date) =>
+      date.length >= 10 ? '${date.substring(8, 10)}/${date.substring(5, 7)}' : date;
+
+  List<RevenueTrendPoint> _groupTrend(List<RevenueTrendPoint> daily, String type) {
+    if (type == 'weekly') {
+      final out = <RevenueTrendPoint>[];
+      for (var i = 0; i < daily.length; i += 7) {
+        final end = i + 7 > daily.length ? daily.length : i + 7;
+        final chunk = daily.sublist(i, end);
+        out.add(RevenueTrendPoint(
+          date: chunk.first.date,
+          label: _ddMM(chunk.first.date),
+          revenue: chunk.fold<int>(0, (a, p) => a + p.revenue),
+          orders: chunk.fold<int>(0, (a, p) => a + p.orders),
+        ));
+      }
+      return out;
+    }
+    if (type == 'monthly') {
+      final byMonth = <String, List<RevenueTrendPoint>>{};
+      for (final p in daily) {
+        if (p.date.length < 7) continue;
+        byMonth.putIfAbsent(p.date.substring(0, 7), () => []).add(p);
+      }
+      return byMonth.entries.map((e) {
+        final month = int.tryParse(e.key.substring(5, 7)) ?? 1;
+        return RevenueTrendPoint(
+          date: e.key,
+          label: _bulan[month >= 1 && month <= 12 ? month - 1 : 0],
+          revenue: e.value.fold<int>(0, (a, p) => a + p.revenue),
+          orders: e.value.fold<int>(0, (a, p) => a + p.orders),
+        );
+      }).toList();
+    }
+    return daily
+        .map((p) => RevenueTrendPoint(date: p.date, label: _ddMM(p.date), revenue: p.revenue, orders: p.orders))
+        .toList();
   }
 
   Future<List<HourlySalesPoint>> fetchHourlySales({String? date}) async {
@@ -329,14 +402,15 @@ class ApiService {
 
   Future<List<OrderModel>> fetchTransactionHistory({int page = 1, int limit = 30, String? date}) async {
     try {
+      // Backend: GET /api/v1/orders?limit=&date= (membalas List; parameter page tidak dipakai)
       final dateParam = date != null ? '&date=$date' : '';
       final res = await _http.get(
-        Uri.parse('$baseUrl/api/v1/reports/transactions?page=$page&limit=$limit$dateParam'),
+        Uri.parse('$baseUrl/api/v1/orders?limit=$limit$dateParam'),
         headers: _headers,
       );
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
-        final list = (data['transactions'] ?? data['orders'] ?? data) as List;
+        final list = (data is List ? data : (data['transactions'] ?? data['orders'] ?? const [])) as List;
         return list.map((o) => OrderModel.fromJson(o)).toList();
       }
     } catch (e) {

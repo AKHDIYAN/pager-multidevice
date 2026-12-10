@@ -51,6 +51,9 @@ class StoreProvider with ChangeNotifier {
   // Status sinkronisasi terakhir ke server (null = tidak ada masalah)
   String? _syncIssue;
 
+  // Mencegah dua sinkronisasi menu lokal berjalan bersamaan (bisa membuat data dobel)
+  bool _isSyncingLocalCatalog = false;
+
   // Pesan gagal terakhir dari panggil/selesai antrean (null = tidak ada pesan khusus dari server)
   String? _lastQueueActionError;
 
@@ -136,7 +139,9 @@ class StoreProvider with ChangeNotifier {
     notifyListeners();
 
     final apiCategories = await _api.fetchCategories();
+    final categoriesOk = _api.lastFetchOk;
     final apiProducts = await _api.fetchProducts();
+    final productsOk = _api.lastFetchOk;
 
     final cachedCategories = StorageService.getCategories() ?? [];
     final cachedProducts = StorageService.getProducts() ?? [];
@@ -147,20 +152,127 @@ class StoreProvider with ChangeNotifier {
     // Semua produk tetap dipakai, termasuk yang belum punya foto.
     // Menu/kategori yang belum sempat terkirim ke server (id lokal negatif)
     // tetap dipertahankan supaya tidak hilang saat katalog server dimuat ulang.
-    _categories = _mergeCategories(
-      baseCategories,
-      cachedCategories.where((c) => c.isLocal),
-    );
-    _products = _mergeProducts(
-      baseProducts,
-      cachedProducts.where((p) => p.isLocal),
-    );
+    if (categoriesOk && productsOk && !_isSyncingLocalCatalog) {
+      // Server terjangkau: kirim kategori/menu lokal (id negatif) lalu pakai id dari server
+      await _syncLocalCatalog(
+        baseCategories,
+        baseProducts,
+        cachedCategories.where((c) => c.isLocal).toList(),
+        cachedProducts.where((p) => p.isLocal).toList(),
+      );
+    } else {
+      _categories = _mergeCategories(
+        baseCategories,
+        cachedCategories.where((c) => c.isLocal),
+      );
+      _products = _mergeProducts(
+        baseProducts,
+        cachedProducts.where((p) => p.isLocal),
+      );
+    }
 
     await StorageService.saveCategories(_categories);
     await StorageService.saveProducts(_products);
 
     _isLoadingCatalog = false;
     notifyListeners();
+  }
+
+  /// Kirim kategori & menu lokal ke server, lalu ganti id lokal dengan id server.
+  /// Nama dicocokkan tanpa membedakan huruf besar-kecil:
+  /// - kategori yang namanya sudah ada di server (atau ditolak 409 karena tablet lain
+  ///   baru saja mengirimnya) dipetakan ke kategori server, bukan dikirim lagi;
+  /// - menu yang namanya sudah ada di server tidak dikirim lagi (mencegah dobel
+  ///   jika respons addProduct sebelumnya hilang).
+  Future<void> _syncLocalCatalog(
+    List<Category> serverCategories,
+    List<Product> serverProducts,
+    List<Category> localCategories,
+    List<Product> localProducts,
+  ) async {
+    _isSyncingLocalCatalog = true;
+    try {
+      var failed = false;
+      // base bisa berasal dari cache (saat server kosong), jadi buang item lokal dari daftar server
+      final categories = serverCategories.where((c) => !c.isLocal).toList();
+      final idMap = <int, int>{}; // id kategori lokal -> id server
+      final stillLocalCategories = <Category>[];
+
+      int? findCategoryId(String name) {
+        final key = name.toLowerCase();
+        for (final c in categories) {
+          if (c.name.toLowerCase() == key) return c.id;
+        }
+        return null;
+      }
+
+      for (final local in localCategories) {
+        var serverId = findCategoryId(local.name);
+        if (serverId == null) {
+          final created = await _api.addCategory(local);
+          if (created != null) {
+            categories.add(created);
+            serverId = created.id;
+          } else if (_api.lastCategoryDuplicate) {
+            // Tablet lain sudah mengirim kategori bernama sama: ambil ulang lalu petakan berdasarkan nama
+            final fresh = await _api.fetchCategories();
+            if (_api.lastFetchOk) {
+              categories
+                ..clear()
+                ..addAll(fresh);
+              serverId = findCategoryId(local.name);
+            }
+          }
+        }
+        if (serverId != null) {
+          idMap[local.id] = serverId;
+        } else {
+          stillLocalCategories.add(local);
+          failed = true;
+        }
+      }
+
+      Product remapCategory(Product p) {
+        final catId = p.categoryId;
+        if (catId == null || !idMap.containsKey(catId)) return p;
+        return p.copyWith(categoryId: idMap[catId]);
+      }
+
+      final products = serverProducts.where((p) => !p.isLocal).map(remapCategory).toList();
+      final stillLocalProducts = <Product>[];
+      for (final local in localProducts) {
+        final p = remapCategory(local);
+        final key = p.name.toLowerCase();
+        if (products.any((s) => s.name.toLowerCase() == key)) {
+          continue; // sudah ada di server: pakai produk server, jangan kirim lagi
+        }
+        final catId = p.categoryId;
+        if (catId != null && catId < 0) {
+          // kategorinya belum tersinkron; tunggu supaya kategori produk tidak hilang
+          stillLocalProducts.add(p);
+          failed = true;
+          continue;
+        }
+        final created = await _api.addProduct(p);
+        if (created != null) {
+          products.add(created);
+        } else {
+          stillLocalProducts.add(p);
+          failed = true;
+        }
+      }
+
+      _categories = [...categories, ...stillLocalCategories];
+      _products = [...products, ...stillLocalProducts];
+
+      final selected = _selectedCategoryId;
+      if (selected != null && idMap.containsKey(selected)) {
+        _selectedCategoryId = idMap[selected];
+      }
+      if (failed) _reportSync(false, 'Kategori/menu lokal');
+    } finally {
+      _isSyncingLocalCatalog = false;
+    }
   }
 
   List<Category> _mergeCategories(List<Category> base, Iterable<Category> pending) {
