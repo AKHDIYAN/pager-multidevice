@@ -1135,14 +1135,15 @@ class _PosScreenState extends State<PosScreen> {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
                         onPressed: () async {
-                          final ok = await context.read<StoreProvider>().callQueue(order.id);
+                          final provider = context.read<StoreProvider>();
+                          final ok = await provider.callQueue(order.id);
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   ok
                                       ? 'Sinyal panggilan terkirim ke HP pelanggan!'
-                                      : 'Gagal mengirim panggilan antrean. Periksa koneksi backend.',
+                                      : (provider.lastQueueActionError ?? 'Gagal mengirim panggilan antrean. Periksa koneksi backend.'),
                                 ),
                                 backgroundColor: ok ? null : AppTheme.dangerRed,
                               ),
@@ -1355,7 +1356,7 @@ class _PosScreenState extends State<PosScreen> {
                                               content: Text(
                                                 ok
                                                     ? 'Memanggil antrean ${item.queueNumber}...'
-                                                    : 'Gagal memanggil antrean ${item.queueNumber}. Periksa koneksi backend.',
+                                                    : (provider.lastQueueActionError ?? 'Gagal memanggil antrean ${item.queueNumber}. Periksa koneksi backend.'),
                                               ),
                                               backgroundColor: ok ? null : AppTheme.dangerRed,
                                             ),
@@ -1384,7 +1385,7 @@ class _PosScreenState extends State<PosScreen> {
                                               content: Text(
                                                 ok
                                                     ? 'Antrean ${item.queueNumber} selesai diambil!'
-                                                    : 'Gagal menyelesaikan antrean ${item.queueNumber}. Periksa koneksi backend.',
+                                                    : (provider.lastQueueActionError ?? 'Gagal menyelesaikan antrean ${item.queueNumber}. Periksa koneksi backend.'),
                                               ),
                                               backgroundColor: ok ? null : AppTheme.dangerRed,
                                             ),

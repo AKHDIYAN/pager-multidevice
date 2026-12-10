@@ -51,6 +51,9 @@ class StoreProvider with ChangeNotifier {
   // Status sinkronisasi terakhir ke server (null = tidak ada masalah)
   String? _syncIssue;
 
+  // Pesan gagal terakhir dari panggil/selesai antrean (null = tidak ada pesan khusus dari server)
+  String? _lastQueueActionError;
+
   // Getters
   StoreProfile get profile => _profile;
   bool get hasOnboarded => _hasOnboarded;
@@ -81,6 +84,7 @@ class StoreProvider with ChangeNotifier {
   bool get isPrinterConnected => _isPrinterConnected;
   String? get connectedPrinterName => _connectedPrinterName;
   String? get syncIssue => _syncIssue;
+  String? get lastQueueActionError => _lastQueueActionError;
 
   // Init
   Future<void> init() async {
@@ -460,15 +464,20 @@ class StoreProvider with ChangeNotifier {
 
   Future<bool> callQueue(String orderId) async {
     final ok = await _api.callOrder(orderId);
-    if (ok) await loadActiveQueue();
+    _lastQueueActionError = _api.lastQueueError;
+    // 409: order sudah selesai/dibatalkan → muat ulang supaya hilang dari daftar
+    if (ok || _lastQueueActionError != null) await loadActiveQueue();
     return ok;
   }
 
   Future<bool> completeQueue(String orderId) async {
     final ok = await _api.completeOrder(orderId);
+    _lastQueueActionError = _api.lastQueueError;
     if (ok) {
       await loadActiveQueue();
       await loadReports();
+    } else if (_lastQueueActionError != null) {
+      await loadActiveQueue();
     }
     return ok;
   }

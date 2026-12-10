@@ -27,6 +27,18 @@ final _http = _AuthCheckedClient();
 class ApiService {
   String get baseUrl => StorageService.getBaseUrl();
 
+  // Pesan dari server saat panggil/selesai ditolak 409 (mis. "Pesanan A012 sudah selesai").
+  // Dikosongkan di awal setiap callOrder/completeOrder.
+  String? lastQueueError;
+
+  String _queueConflictMessage(String body) {
+    try {
+      final data = jsonDecode(body);
+      if (data is Map && data['error'] is String) return data['error'] as String;
+    } catch (_) {}
+    return 'Pesanan ini sudah tidak aktif';
+  }
+
   Map<String, String> get _headers {
     final token = StorageService.getAuthToken();
     return {
@@ -229,11 +241,13 @@ class ApiService {
   }
 
   Future<bool> callOrder(String orderId) async {
+    lastQueueError = null;
     try {
       final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/queue/$orderId/call'),
         headers: _headers,
       );
+      if (res.statusCode == 409) lastQueueError = _queueConflictMessage(res.body);
       return res.statusCode == 200;
     } catch (e) {
       print('callOrder error: $e');
@@ -242,11 +256,13 @@ class ApiService {
   }
 
   Future<bool> completeOrder(String orderId) async {
+    lastQueueError = null;
     try {
       final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/queue/$orderId/complete'),
         headers: _headers,
       );
+      if (res.statusCode == 409) lastQueueError = _queueConflictMessage(res.body);
       return res.statusCode == 200;
     } catch (e) {
       print('completeOrder error: $e');
