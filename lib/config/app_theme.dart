@@ -13,6 +13,13 @@ class AppConstants {
   static const String keyBaseUrl = 'saved_api_base_url';
   static const String keyProducts = 'saved_local_products';
   static const String keyCategories = 'saved_local_categories';
+
+  // Auth / Sesi Login (Multi-Device)
+  static const String keyAuthToken = 'saved_auth_token';
+  static const String keyAuthOutletId = 'saved_auth_outlet_id';
+  static const String keyAuthUser = 'saved_auth_user';
+  static const String keyDeviceUid = 'saved_device_uid';
+  static const String keyLastIdentifier = 'saved_last_login_identifier';
 }
 
 class AppTheme {

@@ -35,6 +35,7 @@ dependencies:
   # UI Icons & Styling
   cupertino_icons: ^1.0.6
   image_picker: ^1.2.4
+  flutter_svg: ^2.0.10   # logo vektor di halaman login
 
 dev_dependencies:
   flutter_test:

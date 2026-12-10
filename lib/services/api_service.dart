@@ -4,20 +4,42 @@ import '../models/store_profile.dart';
 import '../models/product.dart';
 import '../models/order.dart';
 import '../models/report_analytics.dart';
+import 'auth_service.dart';
 import 'storage_service.dart';
+
+/// Client HTTP yang memeriksa setiap respons: 401 = sesi login dicabut/kedaluwarsa
+/// -> token lokal dihapus & aplikasi kembali ke LoginScreen.
+class _AuthCheckedClient extends http.BaseClient {
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final res = await _inner.send(request);
+    if (res.statusCode == 401) {
+      AuthService.handleUnauthorized();
+    }
+    return res;
+  }
+}
+
+final _http = _AuthCheckedClient();
 
 class ApiService {
   String get baseUrl => StorageService.getBaseUrl();
 
-  Map<String, String> get _headers => {
-    'Content-Type': 'application/json',
-    'Accept': 'application/json',
-  };
+  Map<String, String> get _headers {
+    final token = StorageService.getAuthToken();
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
+  }
 
   // 1. Store Config
   Future<StoreProfile?> fetchStoreConfig() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/config'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/config'), headers: _headers);
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         return StoreProfile.fromJson(data);
@@ -30,7 +52,7 @@ class ApiService {
 
   Future<bool> saveStoreConfig(StoreProfile profile) async {
     try {
-      final res = await http.post(
+      final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/config'),
         headers: _headers,
         body: jsonEncode(profile.toJson()),
@@ -45,7 +67,7 @@ class ApiService {
   // 2. Categories & Products
   Future<List<Category>> fetchCategories() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/categories'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/categories'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
         return list.map((c) => Category.fromJson(c)).toList();
@@ -58,7 +80,7 @@ class ApiService {
 
   Future<Category?> addCategory(Category category) async {
     try {
-      final res = await http.post(
+      final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/categories'),
         headers: _headers,
         body: jsonEncode({
@@ -77,7 +99,7 @@ class ApiService {
 
   Future<bool> updateCategory(Category category) async {
     try {
-      final res = await http.put(
+      final res = await _http.put(
         Uri.parse('$baseUrl/api/v1/categories/${category.id}'),
         headers: _headers,
         body: jsonEncode({
@@ -94,7 +116,7 @@ class ApiService {
 
   Future<bool> deleteCategory(int id) async {
     try {
-      final res = await http.delete(
+      final res = await _http.delete(
         Uri.parse('$baseUrl/api/v1/categories/$id'),
         headers: _headers,
       );
@@ -107,7 +129,7 @@ class ApiService {
 
   Future<List<Product>> fetchProducts() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/products'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/products'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
         return list.map((p) => Product.fromJson(p)).toList();
@@ -120,7 +142,7 @@ class ApiService {
 
   Future<Product?> addProduct(Product product) async {
     try {
-      final res = await http.post(
+      final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/products'),
         headers: _headers,
         body: jsonEncode(product.toJson()),
@@ -136,7 +158,7 @@ class ApiService {
 
   Future<bool> updateProduct(Product product) async {
     try {
-      final res = await http.put(
+      final res = await _http.put(
         Uri.parse('$baseUrl/api/v1/products/${product.id}'),
         headers: _headers,
         body: jsonEncode(product.toJson()),
@@ -150,7 +172,7 @@ class ApiService {
 
   Future<bool> deleteProduct(int productId) async {
     try {
-      final res = await http.delete(
+      final res = await _http.delete(
         Uri.parse('$baseUrl/api/v1/products/$productId'),
         headers: _headers,
       );
@@ -171,7 +193,7 @@ class ApiService {
     String? tableNo,
   }) async {
     try {
-      final res = await http.post(
+      final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/pos/orders'),
         headers: _headers,
         body: jsonEncode({
@@ -194,7 +216,7 @@ class ApiService {
 
   Future<List<OrderModel>> fetchActiveQueue() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/queue/active'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/queue/active'), headers: _headers);
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         final list = (data['activeTickets'] ?? data['tickets'] ?? []) as List;
@@ -208,7 +230,7 @@ class ApiService {
 
   Future<bool> callOrder(String orderId) async {
     try {
-      final res = await http.post(
+      final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/queue/$orderId/call'),
         headers: _headers,
       );
@@ -221,7 +243,7 @@ class ApiService {
 
   Future<bool> completeOrder(String orderId) async {
     try {
-      final res = await http.post(
+      final res = await _http.post(
         Uri.parse('$baseUrl/api/v1/queue/$orderId/complete'),
         headers: _headers,
       );
@@ -236,7 +258,7 @@ class ApiService {
   Future<DailySummary?> fetchSummary({String? date}) async {
     try {
       final query = date != null ? '?date=$date' : '';
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/reports/summary$query'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/reports/summary$query'), headers: _headers);
       if (res.statusCode == 200) {
         return DailySummary.fromJson(jsonDecode(res.body));
       }
@@ -251,7 +273,7 @@ class ApiService {
       final queryParam = type != 'daily'
           ? 'type=$type${count != null ? '&count=$count' : ''}'
           : 'type=daily&count=${count ?? days ?? 7}';
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/reports/trend?$queryParam'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/reports/trend?$queryParam'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
         return list.map((i) => RevenueTrendPoint.fromJson(i)).toList();
@@ -265,7 +287,7 @@ class ApiService {
   Future<List<HourlySalesPoint>> fetchHourlySales({String? date}) async {
     try {
       final query = date != null ? '?date=$date' : '';
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/reports/hourly$query'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/reports/hourly$query'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
         return list.map((i) => HourlySalesPoint.fromJson(i)).toList();
@@ -278,7 +300,7 @@ class ApiService {
 
   Future<List<TopProductItem>> fetchTopProducts({int limit = 5}) async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/v1/reports/top-products?limit=$limit'), headers: _headers);
+      final res = await _http.get(Uri.parse('$baseUrl/api/v1/reports/top-products?limit=$limit'), headers: _headers);
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
         return list.map((i) => TopProductItem.fromJson(i)).toList();
@@ -292,7 +314,7 @@ class ApiService {
   Future<List<OrderModel>> fetchTransactionHistory({int page = 1, int limit = 30, String? date}) async {
     try {
       final dateParam = date != null ? '&date=$date' : '';
-      final res = await http.get(
+      final res = await _http.get(
         Uri.parse('$baseUrl/api/v1/reports/transactions?page=$page&limit=$limit$dateParam'),
         headers: _headers,
       );

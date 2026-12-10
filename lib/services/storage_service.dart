@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/store_profile.dart';
 import '../models/category.dart';
@@ -55,6 +56,75 @@ class StorageService {
       return AppConstants.defaultBaseUrl;
     }
     return normalizeBaseUrl(saved);
+  }
+
+  // Auth Token (Bearer) — satu token per perangkat
+  static String? getAuthToken() {
+    final token = _prefs?.getString(AppConstants.keyAuthToken);
+    return (token == null || token.trim().isEmpty) ? null : token;
+  }
+
+  static bool hasAuthToken() => getAuthToken() != null;
+
+  static Future<bool> saveAuthToken(String token) async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    return await prefs.setString(AppConstants.keyAuthToken, token);
+  }
+
+  static Future<void> clearAuthToken() async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    await prefs.remove(AppConstants.keyAuthToken);
+    await prefs.remove(AppConstants.keyAuthUser);
+  }
+
+  static String? getAuthOutletId() => _prefs?.getString(AppConstants.keyAuthOutletId);
+
+  static Future<bool> saveAuthOutletId(String outletId) async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    return await prefs.setString(AppConstants.keyAuthOutletId, outletId);
+  }
+
+  static Map<String, dynamic>? getAuthUser() {
+    final raw = _prefs?.getString(AppConstants.keyAuthUser);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(raw));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> saveAuthUser(Map<String, dynamic> user) async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    return await prefs.setString(AppConstants.keyAuthUser, jsonEncode(user));
+  }
+
+  static String? getLastIdentifier() => _prefs?.getString(AppConstants.keyLastIdentifier);
+
+  static Future<bool> saveLastIdentifier(String identifier) async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    return await prefs.setString(AppConstants.keyLastIdentifier, identifier);
+  }
+
+  /// ID acak & permanen milik perangkat ini (dibuat sekali saat pertama login).
+  /// Dipakai backend agar login ulang dari perangkat yang sama tidak menumpuk sesi.
+  static Future<String> getOrCreateDeviceUid() async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    final existing = prefs.getString(AppConstants.keyDeviceUid);
+    if (existing != null && existing.isNotEmpty) return existing;
+    final rnd = Random.secure();
+    final uid = List.generate(16, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    await prefs.setString(AppConstants.keyDeviceUid, uid);
+    return uid;
+  }
+
+  /// Hapus cache data toko (profil, menu, kategori) saat akun/toko berganti
+  /// supaya data toko lama tidak tampil di toko baru.
+  static Future<void> clearOutletCache() async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    await prefs.remove(AppConstants.keyStoreProfile);
+    await prefs.remove(AppConstants.keyProducts);
+    await prefs.remove(AppConstants.keyCategories);
   }
 
   // Bluetooth Printer Settings
