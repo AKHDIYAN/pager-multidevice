@@ -278,6 +278,25 @@ class ApiService {
     return [];
   }
 
+  // Batal order (perbaikan 9). Pesan penolakan dari server (400/404/409) disimpan di lastQueueError.
+  Future<bool> cancelOrder(String orderId, String reason) async {
+    lastQueueError = null;
+    try {
+      final res = await _http.post(
+        Uri.parse('$baseUrl/api/v1/queue/$orderId/cancel'),
+        headers: _headers,
+        body: jsonEncode({'reason': reason}),
+      );
+      if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 409) {
+        lastQueueError = _queueConflictMessage(res.body);
+      }
+      return res.statusCode == 200;
+    } catch (e) {
+      print('cancelOrder error: $e');
+      return false;
+    }
+  }
+
   Future<bool> callOrder(String orderId) async {
     lastQueueError = null;
     try {

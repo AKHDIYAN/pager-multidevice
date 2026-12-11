@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../config/app_theme.dart';
+import '../../models/order.dart';
 import '../../models/product.dart';
 import '../../providers/store_provider.dart';
 
@@ -109,6 +110,8 @@ class _ReportsScreenState extends State<ReportsScreen> with SingleTickerProvider
 
     final cashRevenue = summary?.cashRevenue ?? 0;
     final qrisRevenue = summary?.qrisRevenue ?? 0;
+    final cancelledCount = summary?.cancelledCount ?? 0;
+    final cancelledAmount = summary?.cancelledAmount ?? 0;
     final totalRevenue = summary?.totalRevenue ?? (cashRevenue + qrisRevenue);
     final totalOrders = summary?.totalOrders ?? 0;
 
@@ -227,6 +230,15 @@ class _ReportsScreenState extends State<ReportsScreen> with SingleTickerProvider
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 10),
+
+          // 2b. Pembatalan hari itu (tidak termasuk omzet), perbaikan 9
+          _buildMetricCard(
+            title: 'Dibatalkan ($cancelledCount pesanan)',
+            value: _formatRupiah(cancelledAmount),
+            color: AppTheme.dangerRed,
+            icon: Icons.cancel_outlined,
           ),
           const SizedBox(height: 20),
 
@@ -596,15 +608,29 @@ class _ReportsScreenState extends State<ReportsScreen> with SingleTickerProvider
                       '${order.orderNo} • ${order.createdAt.hour.toString().padLeft(2, '0')}:${order.createdAt.minute.toString().padLeft(2, '0')} • ${order.paymentMethod.toUpperCase()}',
                       style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                     ),
+                    // Perbaikan 9: label & catatan pembatalan
+                    if (order.isCancelled)
+                      Text(
+                        _cancelNote(order),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.dangerRed),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                   ],
                 ),
               ),
               Text(
                 _formatRupiah(order.totalAmount),
-                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppTheme.primaryNavy),
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 15,
+                  color: order.isCancelled ? AppTheme.textMuted : AppTheme.primaryNavy,
+                  decoration: order.isCancelled ? TextDecoration.lineThrough : null,
+                ),
               ),
               const SizedBox(width: 8),
-              // Tombol Cetak Ulang Struk
+              // Tombol Cetak Ulang Struk (tidak untuk order yang dibatalkan)
+              if (!order.isCancelled)
               IconButton(
                 tooltip: 'Cetak Ulang Struk',
                 icon: const Icon(Icons.print, color: AppTheme.primaryNavy),
@@ -736,6 +762,21 @@ class _ReportsScreenState extends State<ReportsScreen> with SingleTickerProvider
     return Center(
       child: Icon(Icons.fastfood_outlined, size: size * 0.5, color: AppTheme.primaryNavy),
     );
+  }
+
+  // "Dibatalkan • Alasan: … • 14:05 • oleh Budi" (perbaikan 9)
+  static String _cancelNote(OrderModel order) {
+    final parts = <String>['Dibatalkan'];
+    final reason = order.cancelReason;
+    if (reason != null && reason.isNotEmpty) parts.add('Alasan: $reason');
+    final at = order.cancelledAt;
+    if (at != null) {
+      final t = at.toLocal();
+      parts.add('${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
+    }
+    final by = order.cancelledByName;
+    if (by != null && by.isNotEmpty) parts.add('oleh $by');
+    return parts.join(' • ');
   }
 
   static String _formatRupiah(int amount) {

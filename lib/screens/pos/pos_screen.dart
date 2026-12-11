@@ -1515,6 +1515,21 @@ class _PosScreenState extends State<PosScreen> {
                                   ),
                                 ],
                               ),
+
+                              // 5. Tombol Batalkan (sekunder, merah) untuk order preparing/ready
+                              if (item.status == 'preparing' || item.status == 'ready')
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: TextButton.icon(
+                                    icon: const Icon(Icons.cancel_outlined, size: 16),
+                                    label: const Text('Batalkan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppTheme.dangerRed,
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed: () => _showCancelOrderDialog(ctx, item),
+                                  ),
+                                ),
                             ],
                           ),
                         );
@@ -1525,6 +1540,112 @@ class _PosScreenState extends State<PosScreen> {
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(),
                 child: const Text('Tutup'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // Dialog batal order (perbaikan 9): alasan wajib; pengingat pengembalian uang untuk pembayaran tunai
+  void _showCancelOrderDialog(BuildContext context, OrderModel order) {
+    const reasons = ['Salah input', 'Pelanggan batal', 'Menu habis', 'Lainnya'];
+    String selected = reasons.first;
+    bool submitting = false;
+    // Tidak di-dispose saat dialog ditutup karena masih dipakai selama animasi tutup; objeknya kecil.
+    final otherController = TextEditingController();
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) {
+          final reason = selected == 'Lainnya' ? otherController.text.trim() : selected;
+          final valid = reason.isNotEmpty && reason.length <= 200;
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              side: const BorderSide(color: AppTheme.borderBlack, width: 2),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            title: Text('Batalkan Pesanan ${order.queueNumber}?', style: const TextStyle(fontWeight: FontWeight.w900)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Pilih alasan pembatalan:', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: reasons.map((r) {
+                      return ChoiceChip(
+                        label: Text(r),
+                        selected: selected == r,
+                        onSelected: submitting ? null : (_) => setDialogState(() => selected = r),
+                      );
+                    }).toList(),
+                  ),
+                  if (selected == 'Lainnya') ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: otherController,
+                      maxLength: 200,
+                      autofocus: true,
+                      enabled: !submitting,
+                      decoration: const InputDecoration(
+                        labelText: 'Tulis alasan (wajib)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setDialogState(() {}),
+                    ),
+                  ],
+                  if (order.paymentMethod == 'cash') ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.accentYellow,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: AppTheme.borderBlack, width: 1.5),
+                      ),
+                      child: Text(
+                        'Kembalikan uang ${_formatRupiah(order.totalAmount)} ke pelanggan.',
+                        style: const TextStyle(fontWeight: FontWeight.w900, color: AppTheme.dangerRed),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(dialogCtx).pop(),
+                child: const Text('Kembali'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed, foregroundColor: Colors.white),
+                onPressed: (!valid || submitting)
+                    ? null
+                    : () async {
+                        setDialogState(() => submitting = true);
+                        final provider = context.read<StoreProvider>();
+                        final ok = await provider.cancelQueue(order.id, reason);
+                        if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Pesanan ${order.queueNumber} dibatalkan.'
+                                  : (provider.lastQueueActionError ?? 'Gagal membatalkan pesanan ${order.queueNumber}. Periksa koneksi backend.'),
+                            ),
+                            backgroundColor: ok ? AppTheme.successGreen : AppTheme.dangerRed,
+                          ),
+                        );
+                      },
+                child: Text(submitting ? 'MEMPROSES...' : 'BATALKAN PESANAN'),
               ),
             ],
           );

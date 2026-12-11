@@ -4,6 +4,9 @@ class DailySummary {
   final int averageOrderValue;
   final int cashRevenue;
   final int qrisRevenue;
+  // Order yang dibatalkan hari itu (tidak termasuk omzet), perbaikan 9
+  final int cancelledCount;
+  final int cancelledAmount;
 
   DailySummary({
     required this.totalRevenue,
@@ -11,6 +14,8 @@ class DailySummary {
     required this.averageOrderValue,
     this.cashRevenue = 0,
     this.qrisRevenue = 0,
+    this.cancelledCount = 0,
+    this.cancelledAmount = 0,
   });
 
   factory DailySummary.fromJson(Map<String, dynamic> json) => DailySummary(
@@ -19,6 +24,8 @@ class DailySummary {
     averageOrderValue: json['averageOrderValue'] ?? json['average_order_value'] ?? 0,
     cashRevenue: json['cashRevenue'] ?? json['cash_revenue'] ?? 0,
     qrisRevenue: json['qrisRevenue'] ?? json['qris_revenue'] ?? 0,
+    cancelledCount: json['cancelledCount'] ?? 0,
+    cancelledAmount: json['cancelledAmount'] ?? 0,
   );
 }
 

@@ -87,7 +87,7 @@ class OrderModel {
   final String id;
   final String orderNo;
   final String queueNumber;
-  final String status; // preparing, ready, completed
+  final String status; // preparing, ready, completed, cancelled
   final String orderType; // dine_in, take_away
   final String? tableNo;
   final String customerName;
@@ -99,6 +99,13 @@ class OrderModel {
   final int callCount;
   final DateTime createdAt;
   final List<OrderItem> items;
+
+  // Catatan pembatalan (perbaikan 9); null bila order tidak dibatalkan
+  final String? cancelReason;
+  final DateTime? cancelledAt;
+  final String? cancelledByName;
+
+  bool get isCancelled => status == 'cancelled';
 
   OrderModel({
     required this.id,
@@ -116,6 +123,9 @@ class OrderModel {
     this.callCount = 0,
     required this.createdAt,
     this.items = const [],
+    this.cancelReason,
+    this.cancelledAt,
+    this.cancelledByName,
   });
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
@@ -140,6 +150,9 @@ class OrderModel {
           ? (DateTime.tryParse(json['createdAt'].toString()) ?? DateTime.now())
           : DateTime.now(),
       items: parsedItems,
+      cancelReason: json['cancelReason']?.toString(),
+      cancelledAt: json['cancelledAt'] != null ? DateTime.tryParse(json['cancelledAt'].toString()) : null,
+      cancelledByName: json['cancelledByName']?.toString(),
     );
   }
 }

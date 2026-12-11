@@ -655,6 +655,19 @@ class StoreProvider with ChangeNotifier {
     return ok;
   }
 
+  // Batal order (perbaikan 9): berhasil -> muat ulang antrean & laporan; 409 -> muat ulang antrean
+  Future<bool> cancelQueue(String orderId, String reason) async {
+    final ok = await _api.cancelOrder(orderId, reason);
+    _lastQueueActionError = _api.lastQueueError;
+    if (ok) {
+      await loadActiveQueue();
+      await loadReports();
+    } else if (_lastQueueActionError != null) {
+      await loadActiveQueue();
+    }
+    return ok;
+  }
+
   Future<bool> completeQueue(String orderId) async {
     final ok = await _api.completeOrder(orderId);
     _lastQueueActionError = _api.lastQueueError;
