@@ -1225,7 +1225,7 @@ class _PosScreenState extends State<PosScreen> {
                           ),
                           const SizedBox(height: 6),
                           const Text(
-                            'Pesanan baru dari kasir akan otomatis muncul di sini.',
+                            'Pesanan baru dari semua tablet di toko ini muncul otomatis di sini.',
                             style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                           ),
                         ],

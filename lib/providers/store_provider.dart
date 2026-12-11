@@ -4,6 +4,7 @@ import '../models/order.dart';
 import '../models/product.dart';
 import '../models/report_analytics.dart';
 import '../services/api_service.dart';
+import '../services/realtime_service.dart';
 import '../services/storage_service.dart';
 import '../services/thermal_printer_service.dart';
 
@@ -53,6 +54,10 @@ class StoreProvider with ChangeNotifier {
 
   // Mencegah dua sinkronisasi menu lokal berjalan bersamaan (bisa membuat data dobel)
   bool _isSyncingLocalCatalog = false;
+
+  // Menggabung muat-ulang yang dipicu event realtime beruntun (mis. 6 catalog_updated sekaligus)
+  final _Coalescer _queueReload = _Coalescer();
+  final _Coalescer _catalogReload = _Coalescer();
 
   // Pesan gagal terakhir dari panggil/selesai antrean (null = tidak ada pesan khusus dari server)
   String? _lastQueueActionError;
@@ -113,6 +118,24 @@ class StoreProvider with ChangeNotifier {
     await loadActiveQueue();
     _isInitialized = true;
     notifyListeners();
+
+    // Antrean & menu dari tablet lain muncul otomatis (SSE, cadangan polling 10 dtk)
+    RealtimeService.instance.start(onEvent: _onRealtimeEvent);
+  }
+
+  void _onRealtimeEvent(String event) {
+    switch (event) {
+      case 'order_created':
+      case 'ticket_updated':
+      case 'staff_sync':
+      case 'poll':
+      case 'resume':
+        _queueReload.run(loadActiveQueue);
+        break;
+      case 'catalog_updated':
+        _catalogReload.run(loadCatalog);
+        break;
+    }
   }
 
   // 1. Profile Actions
@@ -128,6 +151,7 @@ class StoreProvider with ChangeNotifier {
   Future<void> updateServerUrl(String url) async {
     await StorageService.saveBaseUrl(url);
     _syncIssue = null;
+    RealtimeService.instance.restart();
     await loadCatalog();
     await loadActiveQueue();
     notifyListeners();
@@ -146,8 +170,10 @@ class StoreProvider with ChangeNotifier {
     final cachedCategories = StorageService.getCategories() ?? [];
     final cachedProducts = StorageService.getProducts() ?? [];
 
-    final baseCategories = apiCategories.isNotEmpty ? apiCategories : cachedCategories;
-    final baseProducts = apiProducts.isNotEmpty ? apiProducts : cachedProducts;
+    // Server terjangkau -> daftar server dipakai walau kosong (menu terakhir yang dihapus
+    // di tablet lain harus ikut hilang). Cache hanya dipakai saat server tidak terjangkau.
+    final baseCategories = categoriesOk ? apiCategories : cachedCategories;
+    final baseProducts = productsOk ? apiProducts : cachedProducts;
 
     // Semua produk tetap dipakai, termasuk yang belum punya foto.
     // Menu/kategori yang belum sempat terkirim ke server (id lokal negatif)
@@ -193,7 +219,7 @@ class StoreProvider with ChangeNotifier {
     _isSyncingLocalCatalog = true;
     try {
       var failed = false;
-      // base bisa berasal dari cache (saat server kosong), jadi buang item lokal dari daftar server
+      // jaga-jaga: daftar server tidak boleh berisi item lokal (id negatif)
       final categories = serverCategories.where((c) => !c.isLocal).toList();
       final idMap = <int, int>{}; // id kategori lokal -> id server
       final stillLocalCategories = <Category>[];
@@ -656,5 +682,28 @@ class StoreProvider with ChangeNotifier {
       Category(id: 4, name: 'Camilan', sortOrder: 4),
     ];
     _products = [];
+  }
+}
+
+/// Menjalankan satu tugas async tanpa tumpang tindih: panggilan saat tugas masih
+/// berjalan cukup ditandai, lalu tugas diulang satu kali setelah selesai.
+class _Coalescer {
+  bool _running = false;
+  bool _pending = false;
+
+  Future<void> run(Future<void> Function() task) async {
+    if (_running) {
+      _pending = true;
+      return;
+    }
+    _running = true;
+    try {
+      do {
+        _pending = false;
+        await task();
+      } while (_pending);
+    } finally {
+      _running = false;
+    }
   }
 }

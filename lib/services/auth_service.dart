@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../models/store_profile.dart';
+import 'realtime_service.dart';
 import 'storage_service.dart';
 
 /// Hasil login: [ok] = true bila berhasil, selain itu [message] berisi alasan gagal.
@@ -148,6 +149,8 @@ class AuthService {
   }
 
   static Future<void> _endSession({String? message}) async {
+    // Hentikan stream antrean dulu (aman dipanggil berkali-kali / dari alur 401 stream)
+    RealtimeService.instance.stop();
     await StorageService.clearAuthToken();
     // Route '/' = home (gerbang sesi di main.dart) -> otomatis menampilkan LoginScreen.
     navigatorKey.currentState?.pushNamedAndRemoveUntil('/', (_) => false);
