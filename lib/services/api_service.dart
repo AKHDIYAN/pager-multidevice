@@ -214,34 +214,52 @@ class ApiService {
   }
 
   // 3. POS & Queue
-  Future<Map<String, dynamic>?> createOrder({
+  Future<CreateOrderResult> createOrder({
     required String paymentMethod,
     required List<Map<String, dynamic>> items,
     required int cashPaid,
     String customerName = 'Pelanggan',
     String orderType = 'dine_in',
     String? tableNo,
+    int? expectedTotal,
   }) async {
+    http.Response res;
     try {
-      final res = await _http.post(
-        Uri.parse('$baseUrl/api/v1/pos/orders'),
-        headers: _headers,
-        body: jsonEncode({
-          'paymentMethod': paymentMethod,
-          'items': items,
-          'cashPaid': cashPaid,
-          'customerName': customerName,
-          'orderType': orderType,
-          'tableNo': tableNo,
-        }),
-      );
-      if (res.statusCode == 201 || res.statusCode == 200) {
-        return jsonDecode(res.body) as Map<String, dynamic>;
-      }
+      res = await _http
+          .post(
+            Uri.parse('$baseUrl/api/v1/pos/orders'),
+            headers: _headers,
+            body: jsonEncode({
+              'paymentMethod': paymentMethod,
+              'items': items,
+              'cashPaid': cashPaid,
+              'customerName': customerName,
+              'orderType': orderType,
+              'tableNo': tableNo,
+              if (expectedTotal != null) 'expectedTotal': expectedTotal,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
     } catch (e) {
+      // Timeout / koneksi putus: pesanan mungkin sudah masuk di server
       print('createOrder error: $e');
+      return const CreateOrderResult(isNetworkError: true);
     }
-    return null;
+    Map<String, dynamic>? body;
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic>) body = decoded;
+    } catch (_) {}
+    if (res.statusCode == 201 || res.statusCode == 200) {
+      return CreateOrderResult(data: body ?? <String, dynamic>{}, statusCode: res.statusCode);
+    }
+    final serverTotal = body?['serverTotal'];
+    return CreateOrderResult(
+      statusCode: res.statusCode,
+      code: body?['code']?.toString(),
+      message: body?['error']?.toString(),
+      serverTotal: serverTotal is num ? serverTotal.toInt() : null,
+    );
   }
 
   Future<List<OrderModel>> fetchActiveQueue() async {
@@ -418,4 +436,34 @@ class ApiService {
     }
     return [];
   }
+}
+
+/// Hasil POST /api/v1/pos/orders.
+class CreateOrderResult {
+  /// Body respons sukses (201 order baru / 200 order yang sama).
+  final Map<String, dynamic>? data;
+  final int? statusCode;
+
+  /// Kode error dari server, mis. PRICE_CHANGED, PRODUCT_UNAVAILABLE.
+  final String? code;
+
+  /// Pesan error dari server (bahasa Indonesia).
+  final String? message;
+
+  /// Total menurut server (hanya pada PRICE_CHANGED).
+  final int? serverTotal;
+
+  /// Timeout atau koneksi putus: server mungkin sudah menyimpan pesanan.
+  final bool isNetworkError;
+
+  const CreateOrderResult({
+    this.data,
+    this.statusCode,
+    this.code,
+    this.message,
+    this.serverTotal,
+    this.isNetworkError = false,
+  });
+
+  bool get ok => data != null;
 }

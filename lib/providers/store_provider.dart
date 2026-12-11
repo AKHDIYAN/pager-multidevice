@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' hide Category;
 import '../models/store_profile.dart';
 import '../models/order.dart';
+import '../models/cart_refresh.dart';
 import '../models/product.dart';
 import '../models/report_analytics.dart';
 import '../services/api_service.dart';
@@ -553,27 +554,29 @@ class StoreProvider with ChangeNotifier {
   }
 
   // 4. POS Checkout
-  Future<OrderModel?> checkout({
+  Future<CheckoutResult> checkout({
     required String paymentMethod,
     required int cashPaid,
     String? customerName,
   }) async {
-    if (_cart.isEmpty) return null;
+    if (_cart.isEmpty) return const CheckoutResult();
 
     final targetCustomerName = (customerName != null && customerName.trim().isNotEmpty)
         ? customerName.trim()
         : _customerName;
 
     final items = _cart.map((c) => c.toJson()).toList();
-    final res = await _api.createOrder(
+    final result = await _api.createOrder(
       paymentMethod: paymentMethod,
       items: items,
       cashPaid: cashPaid,
       customerName: targetCustomerName,
       orderType: _orderType,
       tableNo: _tableNo,
+      expectedTotal: cartTotal,
     );
 
+    final res = result.data;
     if (res != null) {
       final Map<String, dynamic> orderData = res['ticket'] is Map<String, dynamic>
           ? Map<String, dynamic>.from(res['ticket'])
@@ -589,9 +592,34 @@ class StoreProvider with ChangeNotifier {
       _tableNo = null;
       loadActiveQueue();
       loadReports();
-      return newOrder;
+      return CheckoutResult(order: newOrder);
     }
-    return null;
+
+    if (result.isNetworkError) return const CheckoutResult(networkError: true);
+
+    // Harga/menu di tablet usang -> muat ulang katalog, hitung ulang keranjang
+    const catalogCodes = {
+      'PRICE_CHANGED',
+      'PRODUCT_UNAVAILABLE',
+      'PRODUCT_NOT_FOUND',
+      'ADDON_UNAVAILABLE',
+      'PRODUCT_NOT_SYNCED',
+    };
+    if (catalogCodes.contains(result.code)) {
+      await loadCatalog();
+      final refreshed = refreshCart(_cart, _products);
+      _cart
+        ..clear()
+        ..addAll(refreshed.items);
+      notifyListeners();
+      return CheckoutResult(
+        priceChanged: result.code == 'PRICE_CHANGED',
+        message: result.message,
+        newTotal: cartTotal,
+        removedNames: refreshed.removedNames,
+      );
+    }
+    return CheckoutResult(message: result.message);
   }
 
   // 5. Queue Actions
@@ -706,4 +734,34 @@ class _Coalescer {
       _running = false;
     }
   }
+}
+
+/// Hasil checkout untuk layar POS.
+class CheckoutResult {
+  /// Terisi bila pesanan berhasil dibuat.
+  final OrderModel? order;
+
+  /// Server menolak karena total di tablet beda dengan harga terbaru (409 PRICE_CHANGED).
+  final bool priceChanged;
+
+  /// Timeout / koneksi putus: pesanan mungkin sudah masuk di server.
+  final bool networkError;
+
+  /// Pesan error dari server.
+  final String? message;
+
+  /// Total keranjang setelah dihitung ulang dari katalog terbaru.
+  final int? newTotal;
+
+  /// Menu yang dikeluarkan dari keranjang (hilang/habis/add-on hilang).
+  final List<String> removedNames;
+
+  const CheckoutResult({
+    this.order,
+    this.priceChanged = false,
+    this.networkError = false,
+    this.message,
+    this.newTotal,
+    this.removedNames = const [],
+  });
 }

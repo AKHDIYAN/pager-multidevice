@@ -32,18 +32,13 @@ class CartItem {
     return parts.join(' | ');
   }
 
+  // Harga & nama dihitung server dari tabel products; yang dikirim hanya id, jumlah,
+  // catatan (berisi label add-on untuk tiket/struk), dan id add-on.
   Map<String, dynamic> toJson() => {
-    'id': product.id,
     'productId': product.id,
-    'productName': product.name,
-    'itemName': product.name,
-    'name': product.name,
-    'price': unitPrice,
-    'unitPrice': unitPrice,
     'quantity': quantity,
-    'subtotal': subtotal,
     'notes': fullNotes,
-    'selectedAddOns': selectedAddOns.map((a) => a.toJson()).toList(),
+    'selectedAddOns': selectedAddOns.map((a) => a.id).toList(),
   };
 }
 

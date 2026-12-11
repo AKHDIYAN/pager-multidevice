@@ -1024,23 +1024,43 @@ class _PosScreenState extends State<PosScreen> {
                 final cashPaid = int.tryParse(_cashPaidController.text) ?? total;
                 final custName = _customerNameController.text.trim();
                 Navigator.of(ctx).pop();
-                final order = await provider.checkout(
+                final result = await provider.checkout(
                   paymentMethod: _paymentMethod,
                   cashPaid: cashPaid,
                   customerName: custName,
                 );
-                _customerNameController.clear();
-                _tableNoController.clear();
-                if (order != null && mounted) {
+                if (!mounted) return;
+                final order = result.order;
+                if (order != null) {
+                  // Isian baru dikosongkan setelah pesanan benar-benar tersimpan
+                  _customerNameController.clear();
+                  _tableNoController.clear();
                   _showOrderSuccessModal(context, order);
-                } else if (order == null && mounted) {
+                  return;
+                }
+                final removed = result.removedNames.isEmpty
+                    ? ''
+                    : ' Dikeluarkan dari keranjang: ${result.removedNames.join(', ')}.';
+                if (result.priceChanged) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Gagal membuat antrean. Periksa koneksi backend di Pengaturan.'),
-                      backgroundColor: Colors.red,
+                    SnackBar(
+                      content: Text(
+                          'Harga menu berubah. Total baru ${_formatRupiah(result.newTotal ?? provider.cartTotal)}.$removed'),
+                      backgroundColor: Colors.orange,
                     ),
                   );
+                  // Kasir mengonfirmasi ulang dengan total terbaru
+                  if (provider.cart.isNotEmpty) _openCheckoutDialog(context);
+                  return;
                 }
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(result.message != null
+                        ? '${result.message}$removed'
+                        : 'Gagal membuat antrean. Periksa koneksi backend di Pengaturan.'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
               },
               child: const Text('KONFIRMASI BAYAR'),
             ),
