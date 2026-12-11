@@ -941,6 +941,23 @@ class _PosScreenState extends State<PosScreen> {
     });
   }
 
+  // Batas nominal tunai, sama dengan validasi server (perbaikan 8)
+  static const int _cashPaidMax = 100000000;
+
+  // Nominal di kolom tunai; null = kolom kosong (dianggap uang pas)
+  int? _enteredCash() {
+    final raw = _cashPaidController.text.trim();
+    return raw.isEmpty ? null : int.tryParse(raw);
+  }
+
+  // Tombol bayar dinonaktifkan bila tunai kurang dari total atau terlalu besar
+  bool _isCashBlocked(int total) {
+    if (_paymentMethod != 'cash') return false;
+    final entered = _enteredCash();
+    if (entered == null) return false;
+    return entered > _cashPaidMax || entered < total;
+  }
+
   // Checkout Dialog (Payment selection, Cash Calculation, & Submit)
   void _openCheckoutDialog(BuildContext context) {
     final provider = context.read<StoreProvider>();
@@ -998,16 +1015,34 @@ class _PosScreenState extends State<PosScreen> {
                   TextField(
                     controller: _cashPaidController,
                     keyboardType: TextInputType.number,
+                    // Hanya angka (tanpa titik/koma), supaya nominal tidak salah terbaca
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(10),
+                    ],
                     decoration: const InputDecoration(border: OutlineInputBorder(), prefixText: 'Rp '),
                     onChanged: (v) => setDialogState(() {}),
                   ),
                   const SizedBox(height: 8),
                   Builder(builder: (_) {
-                    final cash = int.tryParse(_cashPaidController.text) ?? 0;
-                    final change = cash - total;
+                    final entered = _enteredCash();
+                    if (entered != null && entered > _cashPaidMax) {
+                      return const Text(
+                        'Nominal terlalu besar (maks. Rp 100.000.000)',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.dangerRed),
+                      );
+                    }
+                    // Kolom kosong = uang pas
+                    final cash = entered ?? total;
+                    if (cash < total) {
+                      return Text(
+                        'Uang kurang ${_formatRupiah(total - cash)}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.dangerRed),
+                      );
+                    }
                     return Text(
-                      'Kembalian: ${_formatRupiah(change >= 0 ? change : 0)}',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: change >= 0 ? AppTheme.successGreen : AppTheme.dangerRed),
+                      'Kembalian: ${_formatRupiah(cash - total)}',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen),
                     );
                   }),
                 ],
@@ -1020,8 +1055,9 @@ class _PosScreenState extends State<PosScreen> {
               child: const Text('Batal'),
             ),
             ElevatedButton(
-              onPressed: () async {
-                final cashPaid = int.tryParse(_cashPaidController.text) ?? total;
+              onPressed: _isCashBlocked(total) ? null : () async {
+                // Non-tunai: nominal kolom tunai tidak dikirim (server menyimpan cash_paid = total)
+                final cashPaid = _paymentMethod == 'cash' ? (_enteredCash() ?? total) : 0;
                 final custName = _customerNameController.text.trim();
                 Navigator.of(ctx).pop();
                 await _submitCheckout(context, cashPaid: cashPaid, customerName: custName);
@@ -1063,11 +1099,13 @@ class _PosScreenState extends State<PosScreen> {
     final removed = result.removedNames.isEmpty
         ? ''
         : ' Dikeluarkan dari keranjang: ${result.removedNames.join(', ')}.';
-    if (result.priceChanged) {
+    if (result.priceChanged || result.code == 'CASH_INSUFFICIENT') {
+      final newTotal = _formatRupiah(result.newTotal ?? provider.cartTotal);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-              'Harga menu berubah. Total baru ${_formatRupiah(result.newTotal ?? provider.cartTotal)}.$removed'),
+          content: Text(result.priceChanged
+              ? 'Harga menu berubah. Total baru $newTotal.$removed'
+              : '${result.message ?? 'Uang tunai kurang.'} Total terbaru $newTotal.$removed'),
           backgroundColor: Colors.orange,
         ),
       );

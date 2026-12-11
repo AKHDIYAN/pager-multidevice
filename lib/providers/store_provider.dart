@@ -621,6 +621,7 @@ class StoreProvider with ChangeNotifier {
       'PRODUCT_NOT_FOUND',
       'ADDON_UNAVAILABLE',
       'PRODUCT_NOT_SYNCED',
+      'CASH_INSUFFICIENT',
     };
     if (catalogCodes.contains(result.code)) {
       await loadCatalog();
@@ -631,12 +632,13 @@ class StoreProvider with ChangeNotifier {
       notifyListeners();
       return CheckoutResult(
         priceChanged: result.code == 'PRICE_CHANGED',
+        code: result.code,
         message: result.message,
         newTotal: cartTotal,
         removedNames: refreshed.removedNames,
       );
     }
-    return CheckoutResult(message: result.message);
+    return CheckoutResult(code: result.code, message: result.message);
   }
 
   // 5. Queue Actions
@@ -767,6 +769,9 @@ class CheckoutResult {
   /// Pesan error dari server.
   final String? message;
 
+  /// Kode error dari server, mis. CASH_INSUFFICIENT.
+  final String? code;
+
   /// Total keranjang setelah dihitung ulang dari katalog terbaru.
   final int? newTotal;
 
@@ -778,6 +783,7 @@ class CheckoutResult {
     this.priceChanged = false,
     this.networkError = false,
     this.message,
+    this.code,
     this.newTotal,
     this.removedNames = const [],
   });
