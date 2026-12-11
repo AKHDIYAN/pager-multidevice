@@ -1024,48 +1024,109 @@ class _PosScreenState extends State<PosScreen> {
                 final cashPaid = int.tryParse(_cashPaidController.text) ?? total;
                 final custName = _customerNameController.text.trim();
                 Navigator.of(ctx).pop();
-                final result = await provider.checkout(
-                  paymentMethod: _paymentMethod,
-                  cashPaid: cashPaid,
-                  customerName: custName,
-                );
-                if (!mounted) return;
-                final order = result.order;
-                if (order != null) {
-                  // Isian baru dikosongkan setelah pesanan benar-benar tersimpan
-                  _customerNameController.clear();
-                  _tableNoController.clear();
-                  _showOrderSuccessModal(context, order);
-                  return;
-                }
-                final removed = result.removedNames.isEmpty
-                    ? ''
-                    : ' Dikeluarkan dari keranjang: ${result.removedNames.join(', ')}.';
-                if (result.priceChanged) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                          'Harga menu berubah. Total baru ${_formatRupiah(result.newTotal ?? provider.cartTotal)}.$removed'),
-                      backgroundColor: Colors.orange,
-                    ),
-                  );
-                  // Kasir mengonfirmasi ulang dengan total terbaru
-                  if (provider.cart.isNotEmpty) _openCheckoutDialog(context);
-                  return;
-                }
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(result.message != null
-                        ? '${result.message}$removed'
-                        : 'Gagal membuat antrean. Periksa koneksi backend di Pengaturan.'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
+                await _submitCheckout(context, cashPaid: cashPaid, customerName: custName);
               },
               child: const Text('KONFIRMASI BAYAR'),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  // Kirim pesanan ke server; dipanggil lagi oleh "Kirim ulang" dengan data yang sama
+  // (clientOrderId yang sama dipakai ulang oleh StoreProvider selama keranjang tidak berubah).
+  Future<void> _submitCheckout(
+    BuildContext context, {
+    required int cashPaid,
+    required String customerName,
+  }) async {
+    final provider = context.read<StoreProvider>();
+    final result = await provider.checkout(
+      paymentMethod: _paymentMethod,
+      cashPaid: cashPaid,
+      customerName: customerName,
+    );
+    if (!mounted) return;
+    if (result.networkError) {
+      _showCheckoutRetryDialog(context, cashPaid: cashPaid, customerName: customerName);
+      return;
+    }
+    final order = result.order;
+    if (order != null) {
+      // Isian baru dikosongkan setelah pesanan benar-benar tersimpan
+      _customerNameController.clear();
+      _tableNoController.clear();
+      _showOrderSuccessModal(context, order);
+      return;
+    }
+    final removed = result.removedNames.isEmpty
+        ? ''
+        : ' Dikeluarkan dari keranjang: ${result.removedNames.join(', ')}.';
+    if (result.priceChanged) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Harga menu berubah. Total baru ${_formatRupiah(result.newTotal ?? provider.cartTotal)}.$removed'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      // Kasir mengonfirmasi ulang dengan total terbaru
+      if (provider.cart.isNotEmpty) _openCheckoutDialog(context);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message != null
+            ? '${result.message}$removed'
+            : 'Gagal membuat antrean. Periksa koneksi backend di Pengaturan.'),
+        backgroundColor: Colors.red,
+      ),
+    );
+  }
+
+  // Timeout / koneksi putus saat checkout: pesanan mungkin sudah masuk di server
+  void _showCheckoutRetryDialog(
+    BuildContext context, {
+    required int cashPaid,
+    required String customerName,
+  }) {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: AppTheme.borderBlack, width: 2),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        title: const Text('Koneksi Bermasalah', style: TextStyle(fontWeight: FontWeight.w900)),
+        content: const Text(
+          'Server tidak menjawab. Pesanan mungkin sudah masuk.\n\n'
+          'Tekan "Kirim ulang" untuk mencoba lagi. Pesanan yang sama tidak akan tercatat dua kali '
+          'selama isi keranjang tidak diubah.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              context.read<StoreProvider>().loadActiveQueue();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Cek daftar antrean dulu sebelum membuat pesanan baru.'),
+                  backgroundColor: Colors.orange,
+                ),
+              );
+            },
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _submitCheckout(context, cashPaid: cashPaid, customerName: customerName);
+            },
+            child: const Text('KIRIM ULANG'),
+          ),
+        ],
       ),
     );
   }

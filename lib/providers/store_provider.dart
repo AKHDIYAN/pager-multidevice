@@ -8,6 +8,7 @@ import '../services/api_service.dart';
 import '../services/realtime_service.dart';
 import '../services/storage_service.dart';
 import '../services/thermal_printer_service.dart';
+import '../utils/uuid_v4.dart';
 
 class StoreProvider with ChangeNotifier {
   final ApiService _api = ApiService();
@@ -55,6 +56,11 @@ class StoreProvider with ChangeNotifier {
 
   // Mencegah dua sinkronisasi menu lokal berjalan bersamaan (bisa membuat data dobel)
   bool _isSyncingLocalCatalog = false;
+
+  // clientOrderId untuk percobaan checkout yang belum pasti berhasil (hanya di memori).
+  // Dipakai ulang selama isi keranjang sama, supaya "Kirim ulang" tidak membuat pesanan dobel.
+  String? _pendingClientOrderId;
+  String? _pendingCartSignature;
 
   // Menggabung muat-ulang yang dipicu event realtime beruntun (mis. 6 catalog_updated sekaligus)
   final _Coalescer _queueReload = _Coalescer();
@@ -566,6 +572,14 @@ class StoreProvider with ChangeNotifier {
         : _customerName;
 
     final items = _cart.map((c) => c.toJson()).toList();
+    final signature = _cart
+        .map((c) =>
+            '${c.product.id}|${c.quantity}|${c.fullNotes}|${c.selectedAddOns.map((a) => a.id).join(',')}')
+        .join(';');
+    if (_pendingClientOrderId == null || _pendingCartSignature != signature) {
+      _pendingClientOrderId = uuidV4();
+      _pendingCartSignature = signature;
+    }
     final result = await _api.createOrder(
       paymentMethod: paymentMethod,
       items: items,
@@ -574,6 +588,7 @@ class StoreProvider with ChangeNotifier {
       orderType: _orderType,
       tableNo: _tableNo,
       expectedTotal: cartTotal,
+      clientOrderId: _pendingClientOrderId,
     );
 
     final res = result.data;
@@ -587,6 +602,8 @@ class StoreProvider with ChangeNotifier {
         orderData['ticketUrl'] = res['ticketUrl'];
       }
       final newOrder = OrderModel.fromJson(orderData);
+      _pendingClientOrderId = null;
+      _pendingCartSignature = null;
       clearCart();
       _customerName = 'Pelanggan';
       _tableNo = null;

@@ -222,6 +222,7 @@ class ApiService {
     String orderType = 'dine_in',
     String? tableNo,
     int? expectedTotal,
+    String? clientOrderId,
   }) async {
     http.Response res;
     try {
@@ -237,6 +238,7 @@ class ApiService {
               'orderType': orderType,
               'tableNo': tableNo,
               if (expectedTotal != null) 'expectedTotal': expectedTotal,
+              if (clientOrderId != null) 'clientOrderId': clientOrderId,
             }),
           )
           .timeout(const Duration(seconds: 15));
